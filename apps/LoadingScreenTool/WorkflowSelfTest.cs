@@ -28,11 +28,19 @@ internal static class WorkflowSelfTest
             MakeImage(Path.Combine(active, "4.webp"), SKColors.White);
             File.WriteAllText(Path.Combine(active, "keep.txt"), "keep");
             var exported = LoadingScreenWorkflow.Export(project, active);
-            Check(exported.Copied == 2 && exported.Removed == 1);
+            Check(exported.Existing == 1 && exported.Added == 2 && exported.Total == 3 && exported.Renumbered == 1);
             Check(!File.Exists(Path.Combine(active, "4.webp")) && File.Exists(Path.Combine(active, "keep.txt")));
-            Check(IsColor(Path.Combine(active, "2.webp"), SKColors.Blue));
+            Check(IsColor(Path.Combine(active, "1.webp"), SKColors.White));
+            Check(IsColor(Path.Combine(active, "2.webp"), SKColors.Red));
+            Check(IsColor(Path.Combine(active, "3.webp"), SKColors.Blue));
+            var repeated = LoadingScreenWorkflow.Export(project, active);
+            Check(repeated.Added == 0 && repeated.Skipped == 2 && repeated.Total == 3);
+            MakeImage(Path.Combine(project, "3.webp"), SKColors.Green);
+            var additional = LoadingScreenWorkflow.Export(project, active);
+            Check(additional.Added == 1 && additional.Total == 4);
+            Check(IsColor(Path.Combine(active, "4.webp"), SKColors.Green));
             var resized = LoadingScreenWorkflow.ResizeAll(project);
-            Check(resized.Changed.Count == 3 && resized.AlreadyCorrect == 0);
+            Check(resized.Changed.Count == 4 && resized.AlreadyCorrect == 0);
             using (SKBitmap sizeCheck = SKBitmap.Decode(Path.Combine(project, "1.webp"))!)
                 Check(sizeCheck.Width == 1920 && sizeCheck.Height == 1080);
             Check(LoadingScreenWorkflow.ResizeAll(project).Changed.Count == 0);
@@ -44,7 +52,7 @@ internal static class WorkflowSelfTest
             Check(preview.Count == 1 && beforePreview.SequenceEqual(File.ReadAllBytes(editPath)));
             Check(LoadingScreenWorkflow.SaveRemoval(project, preview).Count == 1);
             var backups = Directory.EnumerateFiles(Path.Combine(project, ".blrp-image-backups")).ToArray();
-            Check(backups.Length >= 4 && backups.All(path =>
+            Check(backups.Length >= 5 && backups.All(path =>
                 Path.GetExtension(path).Equals(".webp", StringComparison.OrdinalIgnoreCase) ||
                 Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase)));
             using (var fixture = new SKBitmap(200, 100))

@@ -17,7 +17,7 @@ internal static class LoadingScreenWorkflow
     }
 
     internal sealed record ProcessResult(int Existing, int Added, int Total);
-    internal sealed record ExportResult(int Copied, int Removed);
+    internal sealed record ExportResult(int Existing, int Added, int Skipped, int Total, int Renumbered);
     internal sealed record ImageChange(string Name, int OldWidth, int OldHeight);
     internal sealed record ResizeResult(IReadOnlyList<ImageChange> Changed, int AlreadyCorrect);
     internal sealed record PreviewEdit(string Name, string OriginalHash, byte[] Png);
@@ -193,11 +193,24 @@ internal static class LoadingScreenWorkflow
             throw new InvalidOperationException("The project and active folders must be different.");
 
         var images = NumberedFiles(source);
-        if (images.Count == 0) throw new InvalidOperationException("Process the project folder before exporting; no numbered WebPs were found.");
+        if (images.Count == 0) throw new InvalidOperationException("Process the project folder before adding; no numbered WebPs were found.");
         if (images.Where((path, index) => !string.Equals(Path.GetFileName(path), (index + 1) + ".webp", StringComparison.OrdinalIgnoreCase)).Any())
-            throw new InvalidOperationException("The project numbering has gaps. Process the project folder before exporting.");
+            throw new InvalidOperationException("The project numbering has gaps. Process the project folder before adding.");
 
         var existing = NumberedFiles(target);
+        var knownHashes = new HashSet<string>(existing.Select(Hash), StringComparer.OrdinalIgnoreCase);
+        var additions = new List<string>();
+        int skipped = 0;
+        foreach (string image in images)
+        {
+            if (knownHashes.Add(Hash(image))) additions.Add(image);
+            else skipped++;
+        }
+        int renumbered = existing.Where((path, index) =>
+            !string.Equals(Path.GetFileName(path), (index + 1) + ".webp", StringComparison.OrdinalIgnoreCase)).Count();
+        if (additions.Count == 0 && renumbered == 0)
+            return new ExportResult(existing.Count, 0, skipped, existing.Count, 0);
+
         string work = Path.Combine(target, ".blrp-loading-export-" + Guid.NewGuid().ToString("N"));
         string staged = Path.Combine(work, "staged");
         string backup = Path.Combine(work, "backup");
@@ -205,10 +218,13 @@ internal static class LoadingScreenWorkflow
         Directory.CreateDirectory(backup);
         try
         {
-            foreach (string path in images) File.Copy(path, Path.Combine(staged, Path.GetFileName(path)));
+            int index = 0;
+            foreach (string path in existing)
+                File.Copy(path, Path.Combine(staged, (++index) + ".webp"));
+            foreach (string path in additions)
+                File.Copy(path, Path.Combine(staged, (++index) + ".webp"));
             ReplaceNumbered(target, existing, staged, backup, () => { });
-            return new ExportResult(images.Count, existing.Count - existing.Count(path => images.Any(image =>
-                string.Equals(Path.GetFileName(image), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase))));
+            return new ExportResult(existing.Count, additions.Count, skipped, index, renumbered);
         }
         finally { Directory.Delete(work, recursive: true); }
     }

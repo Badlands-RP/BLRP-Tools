@@ -8,7 +8,7 @@ internal sealed class MainForm : Form
     private readonly TextBox _active = new() { Dock = DockStyle.Fill };
     private readonly Button _process = new() { Text = "PROCESS IMAGES", Dock = DockStyle.Fill, Height = 40 };
     private readonly Button _resize = new() { Text = "CHECK + RESIZE TO 1920×1080", Dock = DockStyle.Fill, Height = 40 };
-    private readonly Button _export = new() { Text = "EXPORT TO ACTIVE FOLDER", Dock = DockStyle.Fill, Height = 40 };
+    private readonly Button _export = new() { Text = "ADD TO ACTIVE FOLDER", Dock = DockStyle.Fill, Height = 40 };
     private readonly Label _status = new() { Dock = DockStyle.Fill, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft };
     private readonly TextBox _changes = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
     private CleanupTab? _cleanup;
@@ -44,7 +44,8 @@ internal sealed class MainForm : Form
         _export.Click += async (_, _) => await RunAsync((project, active) =>
         {
             var result = LoadingScreenWorkflow.Export(project, active);
-            return $"Exported {result.Copied} WebPs; removed {result.Removed} stale numbered files from the active folder.";
+            return $"Active folder: {result.Total} WebPs. Kept {result.Existing} in order, added {result.Added}, " +
+                $"skipped {result.Skipped} duplicates, renumbered {result.Renumbered}.";
         });
     }
 
@@ -78,10 +79,10 @@ internal sealed class MainForm : Form
         actions.Controls.Add(_resize, 1, 0);
         actions.Controls.Add(_export, 2, 0);
         page.Controls.Add(actions, 0, 4);
-        _status.Text = "Process keeps the order of existing numbered WebPs and appends new images.";
+        _status.Text = "Add keeps active images in order and appends new project images.";
         _status.ForeColor = Color.LightSkyBlue;
         page.Controls.Add(_status, 0, 5);
-        page.Controls.Add(new Label { Text = "Supported: PNG, JPEG, BMP, GIF, WebP. To remove an image, delete its numbered WebP. Export syncs numbered WebPs only.",
+        page.Controls.Add(new Label { Text = "Supported: PNG, JPEG, BMP, GIF, WebP. Process the project first. Add skips matching images and closes active numbering gaps.",
             Dock = DockStyle.Fill, ForeColor = Color.Gainsboro, TextAlign = ContentAlignment.TopLeft }, 0, 6);
         _changes.BackColor = Color.FromArgb(25, 25, 52);
         _changes.ForeColor = Color.White;
@@ -125,7 +126,7 @@ internal sealed class MainForm : Form
                 string.Join(Environment.NewLine, result.Changed.Select(change =>
                     $"{change.Name}: {change.OldWidth}×{change.OldHeight} → 1920×1080"));
             _status.Text = summary;
-            MessageBox.Show(this, summary + " Review the changed files listed below before export.",
+            MessageBox.Show(this, summary + " Review the changed files listed below before adding to the active folder.",
                 "Loading Screen Tool", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception error)

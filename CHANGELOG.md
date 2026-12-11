@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.51
+
+- Changed Loading Screen Tool export to keep existing active images in order, append only project images that are missing, skip exact duplicates, and close active numbering gaps.
+- Updated the action label and result summary to show kept, added, skipped and renumbered images.
+
 ## v1.0.50
 
 - Replaced separate metadata insertion steps with one reviewed vehicle setup flow for carcols, carvariations and modkit registration.
