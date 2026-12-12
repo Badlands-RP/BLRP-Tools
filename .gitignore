@@ -20,3 +20,6 @@ apps/*/blrp.ico
 
 # Backups created beside edited clothing packs
 .clothing-locator-backups/
+
+# Local Codex attachments
+/.codex-remote-attachments/

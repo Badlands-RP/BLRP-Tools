@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.52
+
+- Clothing Utility 1.9.5 generates creature metadata for all occupied shoe slots, including shoes with zero heel height. Deleting a shoe updates the same metadata.
+
 ## v1.0.51
 
 - Changed Loading Screen Tool export to keep existing active images in order, append only project images that are missing, skip exact duplicates, and close active numbering gaps.

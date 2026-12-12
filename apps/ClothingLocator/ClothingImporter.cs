@@ -503,8 +503,7 @@ internal static class ClothingImporter
         ValidateSlotUpdate(before, bytes, target.Component, target.RelativeIndex, 0);
 
         var updates = new Dictionary<string, byte[]> { [ymtPath] = bytes };
-        YmtSettings settings = GetYmtSettings(rootPath, target);
-        if (settings.HeelHeight != 0 || settings.HairScale != 0)
+        if (target.Component.Code == "feet" || GetYmtSettings(rootPath, target).HairScale != 0)
         {
             var creature = BuildCreatureMetadata(rootPath, target.Gender, target.Pack, ymtPath, replacementYmt: bytes);
             updates.Add(creature.Path, creature.Bytes);
@@ -832,17 +831,12 @@ internal static class ClothingImporter
                 audioHash,
                 settings.Flags);
 
-        (string Path, byte[] Bytes)? creatureMetadata = target.Component.Code is "feet" or "p_head"
-            ? BuildCreatureMetadata(
-                fullRoot,
-                target.Gender,
-                target.Pack,
-                ymtPath,
-                target.Component.Code == "feet" ? target.RelativeIndex : -1,
-                target.Component.Code == "feet" ? settings.HeelHeight : 0,
-                target.Component.Code == "p_head" ? target.RelativeIndex : -1,
-                target.Component.Code == "p_head" ? settings.HairScale : 0)
-            : null;
+        (string Path, byte[] Bytes)? creatureMetadata = target.Component.Code switch
+        {
+            "feet" => BuildCreatureMetadata(fullRoot, target.Gender, target.Pack, ymtPath, replacementYmt: ymtBytes),
+            "p_head" => BuildCreatureMetadata(fullRoot, target.Gender, target.Pack, ymtPath, target.RelativeIndex, settings.HairScale),
+            _ => null
+        };
 
         using var backup = new ClothingBackup(fullRoot, needsRollback: true);
         backup.Save(ymtPath);
@@ -1201,6 +1195,13 @@ internal static class ClothingImporter
             $"clothing_addon_{racePlan.Pack}",
             "stream",
             ReadCreatureReference(raceShopMetaTarget) + ".ymt");
+        var importedCreature = new RbfFile();
+        importedCreature.Load(File.ReadAllBytes(repairedRaceCreatureTarget));
+        bool importedShoeExpression = XDocument.Parse(RbfXml.GetXml(importedCreature))
+            .Root?.Element("pedCompExpressions")?.Elements("Item").Any(item =>
+                ReadHexValue(item.Element("pedCompID")) == raceComponent.Slot &&
+                ReadHexValue(item.Element("pedCompVarIndex")) == racePlan.PackDrawableIndex &&
+                ReadHexValue(item.Element("pedCompExpressionIndex")) == 4) == true;
         MCPVDrawblData? raceDrawable = GetDrawables(LoadPedFile(racePlan.YmtPath), raceComponent.Slot)?.LastOrDefault();
         bool raceImportValid = racePlan.ModelFileName.EndsWith("_r.ydd", StringComparison.OrdinalIgnoreCase) &&
             racePlan.TextureFileNames.Select(GetAssetName).SequenceEqual(new[]
@@ -1217,7 +1218,7 @@ internal static class ClothingImporter
             ] &&
             File.Exists(Path.Combine(racePlan.TargetDirectory, racePlan.ModelFileName)) &&
             racePlan.TextureFileNames.All(name => File.Exists(Path.Combine(racePlan.TargetDirectory, name))) &&
-            File.Exists(repairedRaceCreatureTarget);
+            importedShoeExpression;
 
         string raceModelTarget = Path.Combine(racePlan.TargetDirectory, racePlan.ModelFileName);
         var raceEntry = new ClothingEntry(
@@ -1228,6 +1229,7 @@ internal static class ClothingImporter
             racePlan.Pack,
             racePlan.PackDrawableIndex,
             racePlan.TextureFileNames.Count);
+        raceImportValid &= GetShoeSettings(fixtureRoot, raceEntry).HeelHeight == 0;
         ClothingMetadataUpdateResult heelUpdate = SetShoeSettings(fixtureRoot, raceEntry, 0.9f, "shoe_high_heels");
         var creatureMetadata = new RbfFile();
         creatureMetadata.Load(File.ReadAllBytes(heelUpdate.CreatureMetadataPath));
@@ -3153,8 +3155,6 @@ internal static class ClothingImporter
         Gender gender,
         int pack,
         string? updatedYmtPath = null,
-        int updatedRelativeIndex = -1,
-        float updatedHeelHeight = 0,
         int updatedPropIndex = -1,
         float updatedHairScale = 0,
         byte[]? replacementYmt = null)
@@ -3170,7 +3170,7 @@ internal static class ClothingImporter
 
         string creatureReference = ReadCreatureReference(shopMetaPath);
         string creaturePath = Path.Combine(streamRoot, creatureReference + ".ymt");
-        var heelIndices = new SortedSet<int>();
+        var shoeIndices = new SortedSet<int>();
         var hatIndices = new SortedSet<int>();
         bool hasHairScale = false;
         foreach (string metaPath in Directory.EnumerateFiles(addonRoot, "*.meta", SearchOption.TopDirectoryOnly))
@@ -3193,13 +3193,10 @@ internal static class ClothingImporter
             PedFile ped = isUpdatedYmt && replacementYmt != null
                 ? RpfFile.GetResourceFile<PedFile>(replacementYmt) ?? throw new InvalidDataException("Could not read the updated YMT.")
                 : LoadPedFile(ymtPath);
-            foreach (MCComponentInfo info in ped.VariationInfo?.CompInfos ?? [])
+            MCPVDrawblData[] shoes = GetDrawables(ped, ClothingComponents.ByCode["feet"].Slot) ?? [];
+            for (int index = 0; index < shoes.Length; index++)
             {
-                if (info.Data.pedXml_compIdx != 6) continue;
-                float height = isUpdatedYmt && info.Data.pedXml_drawblIdx == updatedRelativeIndex
-                        ? updatedHeelHeight
-                        : info.Data.pedXml_expressionMods.f4;
-                if (height != 0) heelIndices.Add(info.Data.pedXml_drawblIdx);
+                if (shoes[index].TexData is { Length: > 0 }) shoeIndices.Add(index);
             }
 
             XmlDocument ymtXml = new();
@@ -3237,7 +3234,7 @@ internal static class ClothingImporter
         }
 
         var componentExpressions = new XElement("pedCompExpressions",
-            heelIndices.Select(index => new XElement("Item",
+            shoeIndices.Select(index => new XElement("Item",
                 new XElement("pedCompID", new XAttribute("value", "0x6")),
                 new XElement("pedCompVarIndex", new XAttribute("value", $"0x{index:X}")),
                 new XElement("pedCompExpressionIndex", new XAttribute("value", "0x4")),

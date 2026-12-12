@@ -2,6 +2,10 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.9.5
+
+- Shoe imports generate creature metadata for all occupied shoe slots, including shoes with zero heel height. Deleting a shoe updates the same metadata.
+
 ## 1.9.4
 
 - Clothing Utility 1.9.4 automatically optimises incoming YTDs during import, replacement, and duplication. Oversized maps are resized to fit within 2048 pixels while preserving aspect ratio. Re-encoding uses DXT1 for opaque maps and DXT5 when alpha is present.
