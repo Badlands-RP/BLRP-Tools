@@ -33,6 +33,7 @@ internal sealed class VehiclePreviewPanel : UserControl
     }
     public event Action? RefreshRequested;
     public event Action? PreviewLiveryRequested;
+    public event Action? TemplateRequested;
     public event Action? VehicleOnlyRequested;
     public event Action<ExistingLivery?, bool>? LiverySelectionChanged;
     private string CommandPath => Path.Combine(session, "scene.xml");
@@ -70,6 +71,9 @@ internal sealed class VehiclePreviewPanel : UserControl
         carOnly.Click += (_, _) => VehicleOnlyRequested?.Invoke();
         bar.Controls.Add(artwork);
         bar.Controls.Add(carOnly);
+        var template = new LiveryButton { Text = "Template…", AccessibleName = "Generate livery template" };
+        template.Click += (_, _) => TemplateRequested?.Invoke();
+        bar.Controls.Add(template);
         var liveryBar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 88, Padding = new Padding(8), ColumnCount = 2 };
         liveryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 65));
         liveryBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

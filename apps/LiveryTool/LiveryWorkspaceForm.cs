@@ -148,6 +148,9 @@ internal sealed class LiveryWorkspaceForm : Form
         var previewCar = Button("Preview selected car", () => { ResetPreviewSelection(); previewVehicleOnly = true; tabs.SelectedIndex = 1; SchedulePreview(); });
         previewCar.Dock = DockStyle.Bottom;
         split.Panel1.Controls.Add(previewCar);
+        var generateTemplate = Button("Generate livery template…", () => GenerateTemplate(false));
+        generateTemplate.Dock = DockStyle.Bottom;
+        split.Panel1.Controls.Add(generateTemplate);
         split.Panel2.Controls.Add(tabs);
         var importTab = new TabPage("Create liveries") { Padding = new Padding(8) };
         var shared = new FlowLayoutPanel { Width = 740, Height = 132, AutoScroll = true };
@@ -284,6 +287,7 @@ internal sealed class LiveryWorkspaceForm : Form
         previewDebounce.Tick += async (_, _) => { previewDebounce.Stop(); await UpdatePreview(); };
         preview.RefreshRequested += SchedulePreview;
         preview.PreviewLiveryRequested += BrowsePreviewLivery;
+        preview.TemplateRequested += () => GenerateTemplate(true);
         preview.VehicleOnlyRequested += () =>
         {
             previewExisting = null;
@@ -389,6 +393,11 @@ internal sealed class LiveryWorkspaceForm : Form
             "Open 3D Preview. Use Pending artwork to see the new design. If asked, use Game files to choose your GTA V Legacy folder and target DLC level. A loading bar remains visible while the model, textures and renderer load.",
             "Choose Review export. The tool converts your image, builds the YFT and reloads it automatically. If several templates have different shapes, choose the correct one in Advanced; Fit image preserves proportions with transparent padding.",
             "Read the proposed filenames, paths, slots and access rules. If automatic discovery cannot choose a location, select it in the file or folder window. Choose Export liveries, then test in FiveM.");
+        Guide("Generate a wireframe / livery template",
+            "Select a vehicle and choose Generate livery template, or Template in 3D Preview. No queued artwork or modkit setup is needed. Stock vehicles need your GTA V Legacy folder and the DLC level matching the server build (under Game files in 3D Preview).",
+            "The flat preview selects all recognised livery surfaces and their livery UV channel automatically. Leave these selected normally; the surface and UV selectors are available for custom materials. The UV layout is preserved, not repacked or unwrapped.",
+            "Choose Save PNG and a location. The default is 2048 × 2048 with a transparent background. Open it in your image editor and paint on a layer below the wireframe; hide the wireframe before saving your finished artwork. Line colour and resolution are optional settings. Reference image adds your own artwork underneath when enabled.",
+            "An exported layout does not add livery support to a vehicle. Encrypted models need a readable model or a template from their creator. Check the finished artwork in 3D Preview and in FiveM.");
         Guide("Set up a base-game vehicle's first custom modkit",
             "Select the vehicle and choose Set up vehicle beside Review export, or in Advanced. This replaces the old separate carcols/carvariations insertion buttons.",
             "Choose your GTA V Legacy folder and the DLC level matching the server build. The tool reads active game metadata when it is missing from the repository. Stock vehicles do not need a copied vehicles.meta definition.",
@@ -758,6 +767,15 @@ internal sealed class LiveryWorkspaceForm : Form
     }
 
     private string TargetDlc => preview.DlcLevel.Length > 0 ? preview.DlcLevel : catalog?.GameBuild == "3095" ? "mp2023_02" : "";
+
+    private void GenerateTemplate(bool fromPreview)
+    {
+        CatalogVehicle? vehicle = fromPreview ? catalog?.Vehicles.FirstOrDefault(item => item.Key == preview.DisplayedVehicleKey) : vehicles.SelectedItem as CatalogVehicle;
+        vehicle ??= vehicles.SelectedItem as CatalogVehicle;
+        if (vehicle == null) { status.Text = "Select a vehicle first to generate its livery template."; return; }
+        using var dialog = new LiveryTemplateForm(vehicle, preview.GtaFolder, TargetDlc);
+        dialog.ShowDialog(this);
+    }
 
     private async void LoadTemplates()
     {

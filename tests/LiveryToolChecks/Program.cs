@@ -23,6 +23,40 @@ internal static class Program
     [STAThread]
     private static async Task<int> Main(string[] args)
     {
+        if (args.Length >= 5 && args[0] == "--wireframe-check")
+        {
+            try
+            {
+                var catalog = VehicleCatalog.Scan(args[1], default);
+                Directory.CreateDirectory(args[3]);
+                foreach (string name in args.Skip(4))
+                {
+                    var car = catalog.Vehicles.First(vehicle => vehicle.Model == name);
+                    var before = car.ModelPaths.ToDictionary(path => path, path => SHA256.HashData(File.ReadAllBytes(path)));
+                    var model = await VehiclePreviewAssets.ReadModel(car, args[2], "mp2023_02", default, new InlineProgress(_ => { }));
+                    var surfaces = LiveryWireframe.Surfaces(model);
+                    Console.WriteLine(name + ": " + string.Join("; ", surfaces.Select(surface => $"{surface.Name} [UV {string.Join(',', surface.Channels)}; livery={surface.Livery}]")));
+                    var selected = surfaces.Where(surface => surface.Livery).ToArray();
+                    Check(selected.Length > 0, name + " automatically identifies its livery surfaces");
+                    var edges = LiveryWireframe.Edges(selected, 1);
+                    using var image = LiveryWireframe.Render(edges, LiveryWireframe.DefaultSize, Color.Black);
+                    string path = Path.Combine(args[3], name + "_livery_template_2048.png");
+                    image.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                    using (var backing = new Bitmap(768, 768))
+                    {
+                        using (var graphics = Graphics.FromImage(backing)) graphics.Clear(Color.White);
+                        using var flat = LiveryWireframe.Render(edges, 768, Color.Black, backing);
+                        flat.Save(Path.Combine(args[3], name + "_preview.png"), System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                    using var reloaded = new Bitmap(path);
+                    Check(reloaded.Width == 2048 && reloaded.Height == 2048 && edges.Length > 20, name + " saves and reloads a 2048 PNG from actual native vehicle UVs");
+                    Check(before.All(entry => SHA256.HashData(File.ReadAllBytes(entry.Key)).SequenceEqual(entry.Value)), name + " leaves source models byte-identical");
+                    Console.WriteLine($"{name}: {edges.Length} edges → {path}");
+                }
+                return 0;
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        }
         if (args.Length == 4 && args[0] == "--setup-real-check")
         {
             string setupRoot = Path.Combine(Path.GetTempPath(), "BLRP-Daemon-Setup-" + Guid.NewGuid().ToString("N"));
@@ -184,6 +218,7 @@ internal static class Program
         try
         {
             LuaChecks();
+            WireframeChecks.Run(Check, Reject);
             NamingChecks();
             ModkitChecks();
             VehicleSetupChecks();

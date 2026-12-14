@@ -14,6 +14,32 @@ internal sealed class VehiclePreviewAssets : IDisposable
 
     public VehiclePreviewAssets() => Directory.CreateDirectory(DirectoryPath);
 
+    internal static Task<YftFile> ReadModel(CatalogVehicle vehicle, string gtaFolder, string dlc, CancellationToken cancellation, IProgress<string> progress)
+    {
+        if (vehicle.ModelPaths.Length > 0)
+            return Task.Run(() => { cancellation.ThrowIfCancellationRequested(); return LoadModel(vehicle, () => throw new InvalidOperationException("Unexpected archive lookup."), out _); }, cancellation);
+        return ReadGame(gtaFolder, dlc, cancellation, progress, game => LoadModel(vehicle, () => game, out _));
+    }
+
+    private static YftFile LoadModel(CatalogVehicle vehicle, Func<GameFileCache> game, out string source)
+    {
+        if (vehicle.ModelPaths.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
+            throw new InvalidDataException("Duplicate streamed vehicle model names. Resolve resource load order before loading this vehicle.");
+        string[] high = vehicle.ModelPaths.Where(path => path.EndsWith("_hi.yft", StringComparison.OrdinalIgnoreCase)).ToArray();
+        string[] candidates = high.Length > 0 ? high : vehicle.ModelPaths;
+        if (candidates.Length > 1) throw new InvalidDataException("Multiple streamed vehicle models have the same name. Resolve duplicate assets first.");
+        var model = new YftFile();
+        if (candidates.Length == 1) { source = candidates[0]; model.Load(NativeAssetReader.Read(source)); }
+        else
+        {
+            RpfFileEntry? entry = GameLiveryTemplates.FindActiveYft(game(), vehicle.Model + "_hi") ?? GameLiveryTemplates.FindActiveYft(game(), vehicle.Model);
+            if (entry == null) throw new InvalidDataException("Actual vehicle model is absent from the selected GTA DLC level.");
+            source = entry.Path; model.Load(entry.File.ExtractFile(entry), entry);
+        }
+        if (model.Fragment?.Drawable == null) throw new InvalidDataException("The selected asset has no drawable vehicle fragment.");
+        return model;
+    }
+
     internal static async Task<T> ReadGame<T>(string gtaFolder, string dlc, CancellationToken cancellation, IProgress<string> progress, Func<GameFileCache, T> read)
     {
         await ArchiveLock.WaitAsync(cancellation);
@@ -72,23 +98,7 @@ internal sealed class VehiclePreviewAssets : IDisposable
                 progress.Report($"Resolved {name}: {ytd.TextureDict?.Textures?.data_items?.Length ?? 0} textures from {entry.Path}");
                 return ytd;
             }
-            if (vehicle.ModelPaths.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
-                throw new InvalidDataException("Duplicate streamed vehicle model names. Resolve resource load order before previewing.");
-            string[] high = vehicle.ModelPaths.Where(path => path.EndsWith("_hi.yft", StringComparison.OrdinalIgnoreCase)).ToArray();
-            string[] candidates = high.Length > 0 ? high : vehicle.ModelPaths;
-            if (candidates.Length > 1) throw new InvalidDataException("Multiple streamed vehicle models have the same name. Resolve duplicate assets before previewing.");
-            var model = new YftFile();
-            string modelSource;
-            if (candidates.Length == 1) { modelSource = candidates[0]; model.Load(NativeAssetReader.Read(modelSource)); }
-            else
-            {
-                RpfFileEntry? entry = GameLiveryTemplates.FindActiveYft(Game(), vehicle.Model + "_hi") ??
-                    GameLiveryTemplates.FindActiveYft(Game(), vehicle.Model);
-                if (entry == null) throw new InvalidDataException("Actual vehicle model is absent from the selected GTA DLC level.");
-                modelSource = entry.Path;
-                model.Load(entry.File.ExtractFile(entry), entry);
-            }
-            if (model.Fragment?.Drawable == null) throw new InvalidDataException("The selected asset has no drawable vehicle fragment.");
+            YftFile model = LoadModel(vehicle, Game, out string modelSource);
             cancellation.ThrowIfCancellationRequested();
             progress.Report(import == null ? "Resolving vehicle materials…" : "Preparing the pending livery and resolving vehicle materials…");
             string pending = Path.Combine(result.DirectoryPath, "pending.yft");

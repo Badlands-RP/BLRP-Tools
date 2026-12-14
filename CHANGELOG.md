@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.53
+
+- Generate vehicle wireframes and livery templates directly from the selected car, without queued artwork or modkit setup.
+- Preview the flat UV layout and export a transparent PNG at 2048 × 2048 by default.
+- Automatically select recognised livery surfaces, with manual surface and UV selection for custom models.
+- Choose optional reference artwork, line colour and 1024 / 2048 / 4096 export sizes.
+- Added a step-by-step template creation guide in Help.
+
 ## v1.0.52
 
 - Clothing Utility 1.9.5 generates creature metadata for all occupied shoe slots, including shoes with zero heel height. Deleting a shoe updates the same metadata.
