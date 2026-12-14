@@ -12,7 +12,8 @@ internal sealed class MainForm : Form
     private static readonly Color Card = Color.FromArgb(25, 25, 52);
     private static readonly Color Accent = Color.FromArgb(100, 149, 237);
     private static readonly Color AccentLight = Color.FromArgb(135, 206, 235);
-    private readonly Label _updateStatus = Label("CHECKING FOR UPDATES...", 8, AccentLight);
+    private static readonly Color Muted = Color.FromArgb(175, 183, 205);
+    private readonly Label _updateStatus = Label("Checking for updates…", 9, Muted);
     private readonly Button _updateButton;
     private ReleaseInfo? _release;
 
@@ -21,12 +22,15 @@ internal sealed class MainForm : Form
         Text = $"BLRP Tools v{Application.ProductVersion.Split('+')[0]}";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(880, 700);
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        MinimumSize = new Size(760, 580);
         ClientSize = new Size(980, 760);
+        DoubleBuffered = true;
         BackColor = Background;
         ForeColor = Color.White;
-        Font = new Font("Cascadia Mono", 9F);
-        _updateButton = Button("CHECK FOR UPDATES", async (_, _) => await UpdateClicked());
+        Font = new Font("Segoe UI", 9F);
+        _updateButton = Button("Check for updates", async (_, _) => await UpdateClicked());
         BuildUi();
         Shown += async (_, _) => await CheckForUpdates(false);
     }
@@ -39,61 +43,107 @@ internal sealed class MainForm : Form
 
     private void BuildUi()
     {
-        var page = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(30), BackColor = Color.Transparent, RowCount = 3 };
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 90));
+        var page = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(28, 20, 28, 20), BackColor = Color.Transparent, ColumnCount = 1, RowCount = 3 };
+        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, RowCount = 2, ColumnCount = 2 };
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(6, 0, 6, 0), Padding = new Padding(0, 0, 0, 20), RowCount = 2, ColumnCount = 2 };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 74));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        header.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var logo = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom,
-            Image = Image.FromFile(Path.Combine(AppContext.BaseDirectory, "BLRP_Logo.png")), Margin = new Padding(0, 0, 14, 6) };
+            Image = Image.FromFile(Path.Combine(AppContext.BaseDirectory, "BLRP_Logo.png")), Margin = new Padding(0, 4, 14, 4) };
         header.Controls.Add(logo, 0, 0);
         header.SetRowSpan(logo, 2);
-        header.Controls.Add(Label("BLRP TOOLS", 22, Color.White, FontStyle.Bold), 1, 0);
-        header.Controls.Add(Label("BADLANDSRP  /  SELECT A TOOL", 9, AccentLight, FontStyle.Bold), 1, 1);
+        header.Controls.Add(Label("BLRP TOOLS", 23, Color.White, FontStyle.Bold), 1, 0);
+        header.Controls.Add(Label("Your BadlandsRP workspace. Choose a tool to get started.", 10, Muted), 1, 1);
         page.Controls.Add(header, 0, 0);
 
-        var tools = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, ColumnCount = 2, RowCount = 5 };
-        tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        for (int row = 0; row < 5; row++) tools.RowStyles.Add(new RowStyle(SizeType.Percent, 20F));
-        tools.Controls.Add(ToolCard("ASSET STUDIO", "Weapon skins, cups, model previews and inventory images.", @"tools\AssetStudio\BLRP.AssetStudio.dll"), 0, 0);
-        tools.Controls.Add(ToolCard("CLOTHING LOCATOR", "Find, preview and manage BadlandsRP clothing assets.", @"tools\ClothingLocator\BLRP.ClothingUtility.dll"), 1, 0);
-        tools.Controls.Add(ToolCard("LIVERY TOOL", "Build and install vehicle liveries and metadata.", @"tools\LiveryTool\Badlands.LiveryTool.dll"), 0, 1);
-        tools.Controls.Add(ToolCard("MAPPING DECONFLICTER", "Scan YMAP resources and identify mapping conflicts.", @"tools\MappingDeconflicter\YmapDeconflicter.dll"), 1, 1);
-        tools.Controls.Add(ToolCard("PROPERTY MAPPER", "Review property XML in GTA 3D, then export deployable YMAP files.", @"tools\PropertyMapper\BLRP.PropertyMapper.dll"), 0, 2);
-        tools.Controls.Add(ToolCard("GRZY CLOTH TOOL", "Build, inspect and preview GTA clothing packs.", @"tools\grzyClothTool-outfit\grzyClothTool.exe"), 1, 2);
-        tools.Controls.Add(ToolCard("BADWALKER", "View and edit GTA maps, archives, models and metadata.", @"tools\BadWalker\CodeWalker.exe"), 0, 3);
-        tools.Controls.Add(ToolCard("NAVMESH", "Generate pedestrian navigation for custom maps and inspect bake results.", @"tools\NavMesh\BLRP.NavMesh.dll"), 1, 3);
-        tools.Controls.Add(ToolCard("LOADING SCREEN TOOL", "Number and convert backgrounds, then export them to the active server folder.", @"tools\LoadingScreenTool\BLRP.LoadingScreenTool.dll"), 0, 4);
-        page.Controls.Add(tools, 0, 1);
+        // Keep card heights independent of the window height so text and buttons never collapse.
+        var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.Transparent, Margin = Padding.Empty };
+        var tools = new TableLayoutPanel { Dock = DockStyle.Top, BackColor = Color.Transparent, Margin = Padding.Empty, GrowStyle = TableLayoutPanelGrowStyle.FixedSize };
+        Control[] cards =
+        [
+            ToolCard("Asset Studio", "Weapon skins, cups, model previews and inventory images.", @"tools\AssetStudio\BLRP.AssetStudio.dll"),
+            ToolCard("Clothing Locator", "Find, preview and manage BadlandsRP clothing assets.", @"tools\ClothingLocator\BLRP.ClothingUtility.dll"),
+            ToolCard("Livery Tool", "Build and install vehicle liveries and metadata.", @"tools\LiveryTool\Badlands.LiveryTool.dll"),
+            ToolCard("Mapping Deconflicter", "Scan YMAP resources and identify mapping conflicts.", @"tools\MappingDeconflicter\YmapDeconflicter.dll"),
+            ToolCard("Property Mapper", "Review property XML in GTA 3D, then export deployable YMAP files.", @"tools\PropertyMapper\BLRP.PropertyMapper.dll"),
+            ToolCard("grzy Cloth Tool", "Build, inspect and preview GTA clothing packs.", @"tools\grzyClothTool-outfit\grzyClothTool.exe"),
+            ToolCard("BadWalker", "View and edit GTA maps, archives, models and metadata.", @"tools\BadWalker\CodeWalker.exe"),
+            ToolCard("NavMesh", "Generate pedestrian navigation for custom maps and inspect bake results.", @"tools\NavMesh\BLRP.NavMesh.dll"),
+            ToolCard("Loading Screen Tool", "Number and convert backgrounds, then export them to the active server folder.", @"tools\LoadingScreenTool\BLRP.LoadingScreenTool.dll")
+        ];
+        int columns = 0;
+        void ArrangeTools()
+        {
+            int availableWidth = viewport.ClientSize.Width - SystemInformation.VerticalScrollBarWidth;
+            int nextColumns = Math.Clamp(availableWidth / LogicalToDeviceUnits(290), 1, 3);
+            int rows = (cards.Length + nextColumns - 1) / nextColumns;
+            tools.SuspendLayout();
+            if (columns != nextColumns)
+            {
+                // Reset scrolling when switching layouts so the first row stays reachable.
+                viewport.AutoScrollPosition = Point.Empty;
+                tools.Controls.Clear();
+                tools.ColumnStyles.Clear();
+                tools.RowStyles.Clear();
+                tools.ColumnCount = nextColumns;
+                tools.RowCount = rows;
+                for (int column = 0; column < nextColumns; column++)
+                    tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / nextColumns));
+                for (int row = 0; row < rows; row++) tools.RowStyles.Add(new RowStyle(SizeType.Absolute));
+                for (int index = 0; index < cards.Length; index++) tools.Controls.Add(cards[index], index % nextColumns, index / nextColumns);
+                columns = nextColumns;
+            }
+            int rowHeight = LogicalToDeviceUnits(174);
+            foreach (RowStyle row in tools.RowStyles) row.Height = rowHeight;
+            tools.Height = rows * rowHeight;
+            tools.ResumeLayout(true);
+        }
+        viewport.Controls.Add(tools);
+        viewport.SizeChanged += (_, _) => ArrangeTools();
+        DpiChanged += (_, _) => ArrangeTools();
+        page.Controls.Add(viewport, 0, 1);
 
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, ColumnCount = 2 };
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(6, 0, 6, 0), Padding = new Padding(0, 16, 0, 4), ColumnCount = 2, RowCount = 1 };
+        footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
         footer.Controls.Add(_updateStatus, 0, 0);
         _updateButton.Dock = DockStyle.Fill;
+        _updateButton.Margin = Padding.Empty;
         footer.Controls.Add(_updateButton, 1, 0);
         page.Controls.Add(footer, 0, 2);
         Controls.Add(page);
+        ArrangeTools();
     }
 
     private Control ToolCard(string title, string description, string executable)
     {
-        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Card, Margin = new Padding(7), Padding = new Padding(18) };
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, RowCount = 3 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        var panel = new Panel { Dock = DockStyle.Fill, BackColor = Card, Margin = new Padding(6, 0, 6, 12), Padding = new Padding(18) };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = Padding.Empty, ColumnCount = 1, RowCount = 3 };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        layout.Controls.Add(Label(title, 12, AccentLight, FontStyle.Bold), 0, 0);
-        var copy = Label(description, 9, Color.White);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        layout.Controls.Add(Label(title, 12, Color.White, FontStyle.Bold), 0, 0);
+        var copy = Label(description, 9.5F, Muted);
         copy.AutoEllipsis = false;
+        copy.TextAlign = ContentAlignment.TopLeft;
+        copy.Margin = new Padding(0, 4, 0, 6);
         layout.Controls.Add(copy, 0, 1);
-        var open = Button("OPEN TOOL", (_, _) => Launch(executable));
-        open.Dock = DockStyle.Fill;
+        var open = Button("Open tool  →", (_, _) => Launch(executable));
+        open.Dock = DockStyle.Right;
+        open.Width = 112;
+        open.Margin = Padding.Empty;
+        open.AccessibleName = $"Open {title}";
+        open.BackColor = Color.FromArgb(35, 44, 72);
+        open.ForeColor = AccentLight;
+        open.FlatAppearance.BorderColor = Color.FromArgb(68, 87, 124);
         layout.Controls.Add(open, 0, 2);
         panel.Controls.Add(layout);
         return panel;
@@ -132,7 +182,8 @@ internal sealed class MainForm : Form
         try
         {
             _updateButton.Enabled = false;
-            _updateStatus.Text = "DOWNLOADING UPDATE...";
+            _updateStatus.Text = $"Downloading {_release.TagName}…";
+            _updateButton.Text = "Downloading…";
             string zip = Path.Combine(Path.GetTempPath(), "BLRP-Tools-" + Guid.NewGuid().ToString("N") + ".zip");
             using HttpClient client = Client();
             await File.WriteAllBytesAsync(zip, await client.GetByteArrayAsync(_release.DownloadUrl));
@@ -153,7 +204,8 @@ internal sealed class MainForm : Form
         catch (Exception exception)
         {
             _updateButton.Enabled = true;
-            _updateStatus.Text = "UPDATE FAILED";
+            _updateStatus.Text = "Update failed. Try again.";
+            _updateButton.Text = "Install update";
             MessageBox.Show(this, exception.Message, "BLRP Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -217,6 +269,8 @@ internal sealed class MainForm : Form
 
     private async Task CheckForUpdates(bool showCurrent)
     {
+        _updateButton.Enabled = false;
+        _updateStatus.Text = "Checking for updates…";
         try
         {
             using HttpClient client = Client();
@@ -227,19 +281,20 @@ internal sealed class MainForm : Form
             if (update is not null)
             {
                 _release = update;
-                _updateStatus.Text = $"UPDATE AVAILABLE  /  {update.TagName}";
-                _updateButton.Text = "INSTALL UPDATE";
+                _updateStatus.Text = $"Update available · {update.TagName}";
+                _updateButton.Text = "Install update";
             }
             else
             {
-                _updateStatus.Text = $"UP TO DATE  /  v{current}";
+                _updateStatus.Text = $"Up to date · v{current}";
                 if (showCurrent) MessageBox.Show(this, "BLRP Tools is up to date.", "BLRP Tools", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
         catch
         {
-            _updateStatus.Text = "UPDATE CHECK UNAVAILABLE";
+            _updateStatus.Text = "Couldn’t check for updates. Try again.";
         }
+        finally { _updateButton.Enabled = true; }
     }
 
     private static ReleaseInfo? FindUpdate(IEnumerable<GithubRelease> releases, Version current)
@@ -268,14 +323,17 @@ internal sealed class MainForm : Form
     private static Label Label(string text, float size, Color color, FontStyle style = FontStyle.Regular) => new()
     {
         Text = text, Dock = DockStyle.Fill, ForeColor = color, BackColor = Color.Transparent,
-        Font = new Font("Cascadia Mono", size, style), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true
+        Font = new Font("Segoe UI", size, style), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
+        Margin = Padding.Empty
     };
 
     private static Button Button(string text, EventHandler click)
     {
         var button = new Button { Text = text, BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat,
-            Font = new Font("Cascadia Mono", 8.5F, FontStyle.Bold), Cursor = Cursors.Hand, UseVisualStyleBackColor = false };
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold), Cursor = Cursors.Hand, UseVisualStyleBackColor = false };
         button.FlatAppearance.BorderColor = AccentLight;
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(56, 76, 115);
+        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(45, 63, 98);
         button.Click += click;
         return button;
     }
