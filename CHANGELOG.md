@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.54
+
+- Keep newly exported liveries grouped after the last existing livery in carcols.meta, ahead of following horns and other upgrades.
+- Put a vehicle's first livery at the top of visibleMods while preserving existing entries, comments, formatting and livery slot numbers.
+
 ## v1.0.53
 
 - Generate vehicle wireframes and livery templates directly from the selected car, without queued artwork or modkit setup.

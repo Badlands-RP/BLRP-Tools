@@ -377,26 +377,41 @@ internal sealed class LiveryBatchWorkflow
     private static XElement FindKit(string text, string name) => XDocument.Parse(text, LoadOptions.PreserveWhitespace | LoadOptions.SetLineInfo)
         .Descendants("Kits").Elements("Item").Single(item => item.Element("kitName")?.Value.Trim().Equals(name, StringComparison.OrdinalIgnoreCase) == true);
 
-    private static string AppendMod(string text, string name, XElement mod)
+    private static int Offset(string text, IXmlLineInfo info)
+    {
+        int start = 0;
+        for (int line = 1; line < info.LineNumber; line++) start = text.IndexOf('\n', start) + 1;
+        return start + info.LinePosition - 1;
+    }
+
+    internal static string AppendMod(string text, string name, XElement mod)
     {
         XElement kit = FindKit(text, name);
         XElement visible = kit.Element("visibleMods") ?? throw new InvalidDataException("Modkit has no visibleMods. Additional setup required.");
-        IXmlLineInfo info = (IXmlLineInfo)visible;
-        int start = 0;
-        for (int line = 1; line < info.LineNumber; line++) start = text.IndexOf('\n', start) + 1;
-        start += info.LinePosition - 1;
+        int start = Offset(text, (IXmlLineInfo)visible);
         int close = text.IndexOf("</visibleMods>", start, StringComparison.Ordinal);
         if (close < 0 || text.IndexOf("/>", start, text.IndexOf('>', start) - start + 1, StringComparison.Ordinal) >= 0)
             throw new InvalidDataException("An empty/self-closing visibleMods needs a compatible existing vehicle livery template first.");
         string newline = text.Contains("\r\n") ? "\r\n" : "\n";
-        int lineStart = text.LastIndexOf('\n', close) + 1;
-        string indent = text[lineStart..close];
-        if (!indent.All(char.IsWhiteSpace)) { lineStart = close; indent = "      "; }
+        XElement? lastLivery = visible.Elements("Item").LastOrDefault(item => item.Element("type")?.Value.Trim() == "VMT_LIVERY_MOD");
+        XNode? after = (lastLivery?.NodesAfterSelf() ?? visible.Nodes()).FirstOrDefault(node => node is XElement or XComment);
+        // XML line info points inside the opening markup. Comments may themselves contain '<'.
+        int target = after == null ? close : text.LastIndexOf(after is XComment ? "<!--" : "<", Offset(text, (IXmlLineInfo)after), StringComparison.Ordinal);
+        int lineStart = text.LastIndexOf('\n', target) + 1;
+        string indent = text[lineStart..target];
+        if (!indent.All(char.IsWhiteSpace)) { lineStart = target; indent = "      "; }
+        else if (after == null)
+        {
+            // Match an existing entry even when its indentation differs from the closing tag.
+            int neighbour = lastLivery == null ? -1 : text.LastIndexOf('<', Offset(text, (IXmlLineInfo)lastLivery));
+            string? existingIndent = neighbour < 0 ? null : text[(text.LastIndexOf('\n', neighbour) + 1)..neighbour];
+            indent = existingIndent?.All(char.IsWhiteSpace) == true ? existingIndent : indent + "  ";
+        }
         string formatted = new XElement(mod).ToString(SaveOptions.None).Replace("\r\n", "\n");
         // Drop source whitespace inside the cloned item; the surrounding document stays byte-for-byte intact.
         XElement clean = XElement.Parse(formatted);
         formatted = clean.ToString().Replace("\r\n", "\n");
-        string insertion = string.Join(newline, formatted.Split('\n').Select(line => indent + "  " + line)) + newline;
+        string insertion = string.Join(newline, formatted.Split('\n').Select(line => indent + line)) + newline;
         string result = text.Insert(lineStart, insertion);
         XDocument.Parse(result);
         return result;

@@ -9,7 +9,7 @@
     <ApplicationIcon>..\..\branding\BLRP.ico</ApplicationIcon>
     <Company>BadlandsRP</Company>
     <Product>BLRP Livery Tool</Product>
-    <Version>1.0.53</Version>
+    <Version>1.0.54</Version>
   </PropertyGroup>
 
   <ItemGroup>

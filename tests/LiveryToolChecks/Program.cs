@@ -218,6 +218,8 @@ internal static class Program
         try
         {
             LuaChecks();
+            AppendModOrderChecks();
+            GroupedBatchChecks();
             WireframeChecks.Run(Check, Reject);
             NamingChecks();
             ModkitChecks();
@@ -400,6 +402,97 @@ internal static class Program
             Console.WriteLine($"PASS {checks} checks"); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static void AppendModOrderChecks()
+    {
+        string Item(string name, string type) => $"<Item><modelName>{name}</modelName><type>{type}</type></Item>";
+        string Kit(string content) => "<CVehicleModelInfoVarGlobal>\r\n  <Kits>\r\n    <Item><kitName>other</kitName><visibleMods><Item><type>VMT_HORN</type></Item></visibleMods></Item>\r\n    <Item><kitName>1_car</kitName><visibleMods>\r\n" + content + "    </visibleMods></Item>\r\n  </Kits>\r\n</CVehicleModelInfoVarGlobal>";
+        XElement Mod(string name) => XElement.Parse(Item(name, "VMT_LIVERY_MOD"));
+        string[] Names(string text) => XDocument.Parse(text).Descendants("Kits").Elements("Item").Single(item => item.Element("kitName")?.Value == "1_car")
+            .Element("visibleMods")!.Elements("Item").Select(item => item.Element("modelName")!.Value).ToArray();
+        void PreservesOriginal(string before, string after, string marker, string description)
+        {
+            int position = after.IndexOf(marker, StringComparison.Ordinal);
+            int entry = after.LastIndexOf("<Item>", position, StringComparison.Ordinal);
+            int start = after.LastIndexOf('\n', entry) + 1;
+            if (!after[start..entry].All(char.IsWhiteSpace)) start = entry;
+            int end = after.IndexOf("</Item>", position, StringComparison.Ordinal) + "</Item>".Length;
+            if (after.AsSpan(end).StartsWith("\r\n")) end += 2;
+            else if (after.AsSpan(end).StartsWith("\n")) end++;
+            Check(after.Remove(start, end - start) == before, description);
+        }
+        string original = Kit("      " + Item("car_livery1", "VMT_LIVERY_MOD") + "\r\n      <!-- horns -->\r\n      " + Item("horn1", "VMT_HORN") + "\r\n");
+        string result = LiveryBatchWorkflow.AppendMod(original, "1_car", Mod("car_livery2"));
+        Check(Names(result).SequenceEqual(new[] { "car_livery1", "car_livery2", "horn1" }), "new liveries stay together before horn upgrades");
+        Check(result.Contains("      </Item>\r\n      <!-- horns -->\r\n      " + Item("horn1", "VMT_HORN")), "new livery follows neighbouring indentation and keeps the horns comment with its upgrades");
+        PreservesOriginal(original, result, "car_livery2", "inserting a grouped livery preserves every original character and CRLF line ending");
+        string batch = LiveryBatchWorkflow.AppendMod(result, "1_car", Mod("car_livery3"));
+        Check(Names(batch).SequenceEqual(new[] { "car_livery1", "car_livery2", "car_livery3", "horn1" }), "multiple queued liveries remain in insertion order without moving existing slots");
+
+        original = Kit("      " + Item("grill", "VMT_GRILL") + "\r\n      <!-- horns -->\r\n      " + Item("horn1", "VMT_HORN") + "\r\n");
+        result = LiveryBatchWorkflow.AppendMod(original, "1_car", Mod("car_livery1"));
+        Check(Names(result).SequenceEqual(new[] { "car_livery1", "grill", "horn1" }), "the first livery is inserted before existing non-livery upgrades");
+        PreservesOriginal(original, result, "car_livery1", "first-livery insertion leaves other kits and upgrades unchanged");
+
+        original = Kit("      <!-- <horns> -->\r\n      " + Item("horn1", "VMT_HORN") + "\r\n");
+        result = LiveryBatchWorkflow.AppendMod(original, "1_car", Mod("car_livery1"));
+        Check(result.IndexOf("car_livery1", StringComparison.Ordinal) < result.IndexOf("<!-- <horns> -->", StringComparison.Ordinal), "a first livery goes before leading comments containing markup");
+        PreservesOriginal(original, result, "car_livery1", "comment markup is not mistaken for an insertion tag");
+
+        original = Kit("      " + Item("car_livery1", "VMT_LIVERY_MOD") + "\r\n      " + Item("grill", "VMT_GRILL") + "\r\n      " + Item("car_livery2", "VMT_LIVERY_MOD") + "\r\n      " + Item("horn1", "VMT_HORN") + "\r\n");
+        result = LiveryBatchWorkflow.AppendMod(original, "1_car", Mod("car_livery3"));
+        Check(Names(result).SequenceEqual(new[] { "car_livery1", "grill", "car_livery2", "car_livery3", "horn1" }), "insertion follows the last livery even when existing liveries are separated");
+
+        original = Kit("\t\t" + Item("car_livery1", "VMT_LIVERY_MOD") + "\r\n").Replace("\r\n", "\n");
+        result = LiveryBatchWorkflow.AppendMod(original, "1_car", Mod("car_livery2"));
+        Check(result.Contains("\n\t\t<Item>\n") && !result.Contains('\r'), "appending at the end copies entry tabs and preserves LF files");
+        PreservesOriginal(original, result, "car_livery2", "end insertion preserves original spacing before the closing tag");
+
+        original = Kit("");
+        result = LiveryBatchWorkflow.AppendMod(original, "1_car", Mod("car_livery1"));
+        Check(Names(result).SequenceEqual(new[] { "car_livery1" }), "an empty paired visibleMods accepts its first livery");
+        PreservesOriginal(original, result, "car_livery1", "empty-list insertion preserves its closing tag and surrounding XML");
+
+        original = "<Kits><Item><kitName>1_car</kitName><visibleMods>" + Item("car_livery1", "VMT_LIVERY_MOD") + "<!-- horns -->" + Item("horn1", "VMT_HORN") + "</visibleMods></Item></Kits>";
+        result = LiveryBatchWorkflow.AppendMod(original, "1_car", Mod("car_livery2"));
+        Check(Names(result).SequenceEqual(new[] { "car_livery1", "car_livery2", "horn1" }) && result.Contains("</Item>\n<!-- horns -->"), "compact XML inserts the new livery before the horns comment without corrupting markup");
+    }
+
+    private static void GroupedBatchChecks()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "BLRP-Grouped-Livery-Checks-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            Fixture(root);
+            var catalog = VehicleCatalog.Scan(root, default);
+            string path = catalog.Vehicles.Single(vehicle => vehicle.Model == "testcar").Kits.Single().Path;
+            string original = File.ReadAllText(path);
+            int livery = original.IndexOf("<modelName>testcar_livery7</modelName>", StringComparison.Ordinal);
+            int end = original.IndexOf("</Item>", livery, StringComparison.Ordinal) + "</Item>".Length;
+            original = original.Insert(end, "\r\n      <!-- horns -->\r\n      <Item><modelName>horn1</modelName><type>VMT_HORN</type></Item>");
+            File.WriteAllText(path, original, new UTF8Encoding(true));
+            byte[] baseline = File.ReadAllBytes(path);
+            catalog = VehicleCatalog.Scan(root, default);
+            var car = catalog.Vehicles.Single(vehicle => vehicle.Model == "testcar");
+            var kit = car.Kits.Single();
+            var template = catalog.Templates(kit).Single();
+            var import = new LiveryImport(car, kit, template, "testcar_livery7", Path.Combine(root, "art.png"), "Grouped livery", "", "", false);
+            var workflow = new LiveryBatchWorkflow();
+            using var plan = workflow.Prepare(catalog, [import, import with { DisplayName = "Second grouped livery" }], default);
+            Check(plan.Items.Select(item => item.Slot).SequenceEqual(new[] { 1, 2 }), "grouping a real batch before horns keeps existing and allocated livery slot numbers");
+            Check(File.ReadAllBytes(path).SequenceEqual(baseline), "grouped batch review leaves the original carcols bytes untouched");
+            string staged = File.ReadAllText(plan.StagedFiles[path]);
+            var mods = XDocument.Parse(staged).Descendants("Kits").Elements("Item").Single(item => item.Element("kitName")?.Value == kit.Name).Element("visibleMods")!.Elements("Item").ToArray();
+            Check(mods.Select(item => item.Element("modelName")!.Value).SequenceEqual(new[] { "testcar_livery7", plan.Items[0].Name, plan.Items[1].Name, "horn1" }), "native YFT batch export stages both new liveries together ahead of horn upgrades");
+            Check(staged.IndexOf(plan.Items[1].Name, StringComparison.Ordinal) < staged.IndexOf("<!-- horns -->", StringComparison.Ordinal), "batch insertion leaves the horns comment after all new liveries");
+            workflow.Install(plan, default);
+            Check(File.ReadAllBytes(path).AsSpan().StartsWith(new byte[] { 0xEF, 0xBB, 0xBF }) && File.ReadAllText(path) == staged, "install preserves the carcols UTF-8 BOM and exact reviewed grouping");
+            Check(VehicleCatalog.Scan(root, default).Vehicles.Single(vehicle => vehicle.Model == "testcar").Kits.Single().Liveries.Select(item => item.Element("modelName")!.Value)
+                .SequenceEqual(new[] { "testcar_livery7", plan.Items[0].Name, plan.Items[1].Name }), "rescanning an installed grouped batch retains the original livery slot order");
+        }
         finally { Directory.Delete(root, true); }
     }
 
