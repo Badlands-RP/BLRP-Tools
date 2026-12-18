@@ -113,15 +113,18 @@ internal static class ClothingBlacklist
             return null;
         }
 
-        Match match = Regex.Match(
-            lines[entryStart],
-            $@"^\s{{4}}\[{globalIndex}\]\s*=\s*'(?<value>(?:\\.|[^'])*)'",
+        string rule = lines[entryStart].Split('=', 2)[1].TrimStart();
+        if (Regex.IsMatch(rule, @"^\{\s*(?:--.*)?$")) return null;
+        Match match = Regex.Match(rule,
+            """^(?:'(?<single>(?:\\.|[^'])*)'|"(?<double>(?:\\.|[^"])*)"|(?<boolean>true|false))\s*,?\s*(?:--.*)?$""",
             RegexOptions.CultureInvariant);
-        return match.Success
-            ? match.Groups["value"].Value
-                .Replace("\\'", "'", StringComparison.Ordinal)
-                .Replace("\\\\", "\\", StringComparison.Ordinal)
-            : null;
+        if (!match.Success)
+            throw new InvalidDataException($"Could not verify the existing whole-model access rule for clothing #{globalIndex}. No textures were imported.");
+        if (match.Groups["boolean"].Success)
+            return match.Groups["boolean"].Value == "true" ? "No one (whole model blocked)" : "Public (explicit whole-model rule)";
+        return match.Groups["single"].Success
+            ? UnescapeLua(match.Groups["single"].Value)
+            : UnescapeLua(match.Groups["double"].Value).Replace("\\\"", "\"", StringComparison.Ordinal);
     }
 
     public static void AddDrawable(

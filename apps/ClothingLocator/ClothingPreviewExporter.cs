@@ -26,6 +26,8 @@ internal sealed class ClothingPreviewManifest
     public int Size { get; set; }
     public bool PublicOnly { get; set; }
     public bool Completed { get; set; }
+    public int PublishPolicyVersion { get; set; }
+    public string? BlacklistDirectory { get; set; }
     public ConcurrentDictionary<string, ClothingPreviewImage> Images { get; set; } = new();
     public ConcurrentDictionary<string, string> Errors { get; set; } = new();
     public ConcurrentDictionary<string, string> Placeholders { get; set; } = new();
@@ -33,6 +35,7 @@ internal sealed class ClothingPreviewManifest
 
 internal static class ClothingPreviewExporter
 {
+    public const int CurrentPublishPolicyVersion = 1;
     public const string ManifestName = "clothing-previews.json";
     public const string CatalogueName = "catalogue.json";
     public const string LookupName = "lookup.json";
@@ -92,7 +95,7 @@ internal static class ClothingPreviewExporter
                     Attachment = source.Component.IsProp ? attachments[(source.Gender, source.Component.Slot)] : null,
                     ReferenceHead = !source.Component.IsProp && source.Component.Slot is 1 or 5 ? referenceHeads[source.Gender] : null,
                 }).ToArray();
-            return Export(sources, output, build, size, publicOnly, rules, progress, cancellationToken, bundleImages: false);
+            return Export(sources, output, build, size, publicOnly, rules, progress, cancellationToken, bundleImages: false, blacklistDirectory);
         }, cancellationToken);
     }
 
@@ -148,7 +151,7 @@ internal static class ClothingPreviewExporter
 
     public static ClothingPreviewResult Export(IReadOnlyList<ClothingPreviewSource> sources, string outputDirectory,
         int gameBuild, int size, bool publicOnly, IReadOnlyDictionary<string, string> restrictions,
-        IProgress<ClothingPreviewProgress>? progress = null, CancellationToken cancellationToken = default, bool bundleImages = true)
+        IProgress<ClothingPreviewProgress>? progress = null, CancellationToken cancellationToken = default, bool bundleImages = true, string? blacklistDirectory = null)
     {
         if (size is < 64 or > 1024) throw new ArgumentOutOfRangeException(nameof(size));
         string output = Path.GetFullPath(outputDirectory);
@@ -163,7 +166,8 @@ internal static class ClothingPreviewExporter
         if (previous.Version != 1) throw new InvalidDataException("Unsupported preview manifest version.");
         foreach (ClothingPreviewImage image in previous.Images.Values) ValidateFileName(image.File);
         var managedFiles = previous.Images.Values.Select(image => image.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var manifest = new ClothingPreviewManifest { GameBuild = gameBuild, Size = size, PublicOnly = publicOnly };
+        var manifest = new ClothingPreviewManifest { GameBuild = gameBuild, Size = size, PublicOnly = publicOnly,
+            BlacklistDirectory = blacklistDirectory == null ? null : Path.GetFullPath(blacklistDirectory) };
         int total = sources.Sum(source => Math.Max(1, source.Textures.Count));
         int completed = 0, written = 0, unchanged = 0, restricted = 0;
         var fileNames = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
@@ -291,6 +295,7 @@ internal static class ClothingPreviewExporter
             if (!currentFiles.Contains(name)) File.Delete(Path.Combine(output, name));
         }
         manifest.Completed = true;
+        manifest.PublishPolicyVersion = CurrentPublishPolicyVersion;
         if (bundleImages) WriteBundles(output, manifest.Images.Values, cancellationToken);
         else AtomicWrite(Path.Combine(output, LookupName), JsonSerializer.SerializeToUtf8Bytes(new
         {

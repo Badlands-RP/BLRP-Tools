@@ -4,7 +4,7 @@ internal sealed record TextureBlacklistAssignment(string TexturePath, int Textur
 
 internal sealed class TextureBlacklistDialog : Form
 {
-    private const string PublicChoice = "(PUBLIC / NO BLACKLIST)";
+    private const string PublicChoice = "Public (no new rule)";
     private readonly IReadOnlyList<string> _texturePaths;
     private readonly int _startingTextureIndex;
     private readonly string? _drawableRestriction;
@@ -25,7 +25,7 @@ internal sealed class TextureBlacklistDialog : Form
         _drawableRestriction = drawableRestriction;
         _businesses = businesses;
 
-        Text = "Assign texture blacklists";
+        Text = "Import textures and choose access";
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -44,16 +44,16 @@ internal sealed class TextureBlacklistDialog : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        layout.Controls.Add(Label("ASSIGN EACH NEW TEXTURE", 15F, Color.White, FontStyle.Bold), 0, 0);
+        layout.Controls.Add(Label("Who can wear each new texture?", 15F, Color.White, FontStyle.Bold), 0, 0);
         layout.Controls.Add(Label(
             drawableRestriction == null
-                ? "Each texture defaults to public. Choose or combine restrictions only where needed."
-                : $"Whole drawable is already restricted to {drawableRestriction}. Per-texture choices are disabled.",
+                ? "New textures default to public. Choose groups per row, or set all rows at once. No files change until you import."
+                : $"These textures inherit the existing whole-model rule: {drawableRestriction}. This cannot be changed here.",
             9F,
             drawableRestriction == null ? Color.FromArgb(180, 200, 215) : Color.FromArgb(255, 180, 50),
             FontStyle.Bold), 0, 1);
         layout.Controls.Add(BuildApplyAll(businesses), 0, 2);
-        _optimizeCompression.Text = "AUTO-OPTIMISE TO 2K / DXT1 OPAQUE, DXT5 WITH ALPHA";
+        _optimizeCompression.Text = "Optimise textures to 2K (DXT1 opaque, DXT5 with alpha)";
         _optimizeCompression.Checked = optimizeTextures;
         _optimizeCompression.Dock = DockStyle.Fill;
         _optimizeCompression.ForeColor = Color.FromArgb(135, 206, 235);
@@ -62,8 +62,8 @@ internal sealed class TextureBlacklistDialog : Form
         layout.Controls.Add(BuildGrid(businesses), 0, 4);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-        Button import = Button($"IMPORT {texturePaths.Count}", true);
-        Button cancel = Button("CANCEL", false);
+        Button import = Button($"Import {texturePaths.Count}", true);
+        Button cancel = Button("Cancel", false);
         import.Click += (_, _) => DialogResult = DialogResult.OK;
         cancel.Click += (_, _) => DialogResult = DialogResult.Cancel;
         buttons.Controls.Add(import);
@@ -92,17 +92,17 @@ internal sealed class TextureBlacklistDialog : Form
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
-        panel.Controls.Add(Label("APPLY TO ALL", 9F, Color.FromArgb(135, 206, 235), FontStyle.Bold), 0, 0);
+        panel.Controls.Add(Label("Bulk access", 9F, Color.FromArgb(135, 206, 235), FontStyle.Bold), 0, 0);
         ConfigureCombo(_applyAll, businesses);
         _applyAll.Dock = DockStyle.Fill;
         _applyAll.Enabled = _drawableRestriction == null;
         panel.Controls.Add(_applyAll, 1, 0);
-        Button combine = Button("COMBINE...", false);
+        Button combine = Button("Combine groups...", false);
         combine.DialogResult = DialogResult.None;
         combine.Enabled = _drawableRestriction == null;
         combine.Click += (_, _) => CreateCombinedChoice();
         panel.Controls.Add(combine, 2, 0);
-        Button apply = Button("APPLY", false);
+        Button apply = Button("Set all rows", false);
         apply.DialogResult = DialogResult.None;
         apply.Enabled = _drawableRestriction == null;
         apply.Click += (_, _) => ApplyToAll();
@@ -142,7 +142,7 @@ internal sealed class TextureBlacklistDialog : Form
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "SOURCE FILE", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, ReadOnly = true });
         var choices = new DataGridViewComboBoxColumn
         {
-            HeaderText = "BLACKLIST TO",
+            HeaderText = "Who can wear it?",
             Width = 260,
             FlatStyle = FlatStyle.Flat,
             ReadOnly = _drawableRestriction != null
@@ -152,7 +152,7 @@ internal sealed class TextureBlacklistDialog : Form
         {
             choices.Items.Add(business);
         }
-        string restrictedChoice = $"(DRAWABLE: {_drawableRestriction})";
+        string restrictedChoice = $"Inherited: {_drawableRestriction}";
         if (_drawableRestriction != null)
         {
             choices.Items.Add(restrictedChoice);

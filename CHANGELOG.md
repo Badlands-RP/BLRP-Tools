@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.56
+
+- Clothing Utility 1.10.6 adds a stable task layout, clearer import/access controls, and individual clothing ZIP exports.
+- Local edits identify the target workspace; thumbnail rendering no longer implies public upload.
+
 ## v1.0.54
 
 - Keep newly exported liveries grouped after the last existing livery in carcols.meta, ahead of following horns and other upgrades.

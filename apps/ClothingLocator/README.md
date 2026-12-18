@@ -1,25 +1,20 @@
 # BLRP Clothing Utility
 
-Version 1.8.4 exposes the relevant grzyClothTool YMT properties for custom
-components and props, including Cut/Scale Hair for head props.
+Find, inspect, and manage streamed clothing without guessing which workspace is active.
 
-Clean local rebuild of the BadlandsRP clothing collection locator.
+- **Find & Preview:** Choose the character, category, and in-game number. The first custom number is calculated by default. Use **Advanced** to override lookup for the current workspace, gender and category for this session without renumbering files. **Export selected item** saves one model and every matching texture to a ZIP. Custom ZIPs include a reimport manifest.
+- **Import & Edit:** Add an item or variant, replace a model, or edit its settings. **Who can wear the new item?** applies only to new model imports and copies; textures have their own access prompt. **Set item access** applies to the existing selection.
+- **Quality:** Scan warnings and compare LOD changes before applying or saving a copy.
+- **Store Tools:** Open a group bundle or render thumbnails to a local staging folder. Public publishing is a separate confirmation and rejects restricted images.
 
-See [CHANGELOG.md](CHANGELOG.md) for release history since version 1.4.2.
-
-The app locates custom collection files and can now resolve base-game/DLC
-components directly from the installed GTA V archives through CodeWalker Core.
-For Rockstar items it can extract the matching `.ydd` model and every `.ytd`
-texture into a normal folder.
+See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Run
 
 Open `app\BLRP.ClothingUtility.exe`. The normal development build targets the
 installed .NET 8 Windows Desktop runtime and defaults to `D:\BadlandsRP_EUP`.
 
-Enter the item being searched under `CLOTHING #`. `AUTO START` shows the first
-add-on drawable number and is deliberately read-only. The GTA location and
-active FiveM game build are read automatically from `CitizenFX.ini`.
+The GTA location and active FiveM game build are read automatically from CitizenFX.ini.
 Search results show the number of indexed YTD textures available for each model.
 When `MODEL QC` shows `CHECK TEXTURES`, hover over the cell for the affected
 files and maps. QC flags maps over 2048 pixels on either side, uncompressed
@@ -134,7 +129,7 @@ description are included beside it.
 
 ## Security
 
-- The locator only contacts the public BadlandsRP Panel business-list endpoint. It never asks for administrator rights or Defender exclusions.
+- The locator can refresh the public BadlandsRP Panel business list. Store thumbnail publishing contacts Backblaze only after you explicitly confirm a public upload. The locator never asks for administrator rights or Defender exclusions.
 - `PREVIEW OUTFIT` launches the separate grzyClothTool process. Upstream grzyClothTool includes update/telemetry network code; see its bundled source and license notice.
 - No package-manager dependencies. The unused MoonSharp and Newtonsoft dependencies from the original project were removed.
 - CodeWalker Core and its two SharpDX assemblies are included locally to read Rockstar RPF archives.

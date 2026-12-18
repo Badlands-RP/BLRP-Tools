@@ -37,6 +37,22 @@ jobs:
           $check = Start-Process -FilePath $hub -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Hub updater checks failed." }
 
+      - name: Verify packaged Clothing Utility
+        shell: pwsh
+        run: |
+          $hub = Resolve-Path 'release/staging/BLRP-Tools/BLRP.Tools.exe'
+          foreach ($check in '--self-test','--layout-self-test') {
+            $test = Start-Process -FilePath $hub.Path -WorkingDirectory (Split-Path $hub.Path) -ArgumentList '--run-tool','tools/ClothingLocator/BLRP.ClothingUtility.dll',$check -WindowStyle Hidden -PassThru
+            if (!$test.WaitForExit(60000)) { Stop-Process -Id $test.Id; throw "Clothing Utility $check timed out." }
+            if ($test.ExitCode -ne 0) { throw "Clothing Utility $check failed." }
+          }
+
+      - name: Verify exact outfit viewer handoff
+        shell: pwsh
+        run: |
+          dotnet run --project external/grzyClothTool/grzyClothTool.ImportChecks/grzyClothTool.ImportChecks.csproj -c Release -- --blrp-outfit-check
+          if ($LASTEXITCODE -ne 0) { throw "Outfit viewer handoff check failed." }
+
       - name: Publish GitHub release
         shell: pwsh
         env:

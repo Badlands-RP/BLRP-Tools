@@ -1,4 +1,4 @@
-﻿using System.Drawing.Drawing2D;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -23,13 +23,15 @@ internal sealed class ClothingPreviewDialog : Form
         ClientSize = new Size(900, 760);
         BackColor = Color.FromArgb(12, 12, 28);
         ForeColor = Color.White;
-        Font = new Font("Consolas", 9F);
+        Font = new Font("Segoe UI", 10F);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), RowCount = 3, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, texturePaths.Count > 1 ? 38 : 0));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _preview.AccessibleName = "Clothing model preview";
         var fileLabel = new Label
         {
             Dock = DockStyle.Fill,
@@ -38,13 +40,19 @@ internal sealed class ClothingPreviewDialog : Form
             Font = new Font(Font, FontStyle.Bold)
         };
         layout.Controls.Add(fileLabel, 0, 0);
-        var previous = new Button { Text = "Previous", AutoSize = true, Enabled = false };
-        var next = new Button { Text = "Next", AutoSize = true, Enabled = false };
+        var previous = new Button { Text = "Previous texture", AutoSize = true, Enabled = false };
+        var next = new Button { Text = "Next texture", AutoSize = true, Enabled = false };
         var position = new Label { AutoSize = true, Margin = new Padding(8, 8, 8, 0) };
         var navigation = new FlowLayoutPanel { Dock = DockStyle.Fill, Visible = texturePaths.Count > 1 };
         navigation.Controls.AddRange([previous, position, next]);
         layout.Controls.Add(navigation, 0, 1);
         layout.Controls.Add(_preview, 0, 2);
+        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        var close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
+        footer.Controls.Add(new Label { Text = "Drag or use arrow keys to rotate. Scroll or use +/- to zoom. Home resets the view.", AutoSize = true, Margin = new Padding(0, 8, 10, 0) });
+        footer.Controls.Add(close);
+        layout.Controls.Add(footer, 0, 3);
+        CancelButton = close;
         Controls.Add(layout);
 
         int index = 0;
@@ -54,11 +62,13 @@ internal sealed class ClothingPreviewDialog : Form
             string? texture = texturePaths.ElementAtOrDefault(target);
             index = target;
             position.Text = $"Texture {index + 1}/{texturePaths.Count}";
-            string description = $"{Path.GetFileName(modelPath)}  /  {(texture == null ? "NO MATCHING YTD" : Path.GetFileName(texture))}";
-            fileLabel.Text = description;
+            string description = $"{Path.GetFileName(modelPath)} / {(texture == null ? "No separate matching texture file" : Path.GetFileName(texture))}";
+            fileLabel.Text = "Loading: " + description;
+            _preview.Clear();
             try
             {
                 await _preview.LoadAsync(modelPath, ClothingPreviewLod.High, texture, resetView: false);
+                if (!IsDisposed) fileLabel.Text = description;
             }
             catch (Exception exception)
             {
@@ -94,8 +104,8 @@ internal sealed class LodReviewDialog : Form
     private readonly LodMeshPreview _after = new() { Dock = DockStyle.Fill };
     private readonly NumericUpDown _medium = new() { Minimum = 10, Maximum = 90, Value = 50, Width = 70 };
     private readonly NumericUpDown _low = new() { Minimum = 5, Maximum = 80, Value = 20, Width = 70 };
-    private readonly CheckBox _aggressiveLow = new() { Text = "AGGRESSIVE LOW", Checked = false, AutoSize = true, ForeColor = Color.White, Margin = new Padding(18, 9, 0, 0) };
-    private readonly CheckBox _optimizeHigh = new() { Text = "OPTIMISE HIGH", Checked = false, AutoSize = true, ForeColor = Color.White, Margin = new Padding(0, 9, 8, 0) };
+    private readonly CheckBox _aggressiveLow = new() { Text = "Aggressive Low", Checked = false, AutoSize = true, ForeColor = Color.White, Margin = new Padding(18, 9, 0, 0) };
+    private readonly CheckBox _optimizeHigh = new() { Text = "Optimise High", Checked = false, AutoSize = true, ForeColor = Color.White, Margin = new Padding(0, 9, 8, 0) };
     private readonly ComboBox _highTargetMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
     private readonly NumericUpDown _highTarget = new() { Minimum = 100, Maximum = 1_000_000, Value = 20_000, ThousandsSeparator = true, Width = 92 };
     private readonly ComboBox _highMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
@@ -108,6 +118,7 @@ internal sealed class LodReviewDialog : Form
     private readonly ClothingLodStats _sourceStats;
     private bool _generationAllowed = true;
     private bool _candidateOptimizesHigh;
+    private bool _busy;
     private string? _candidatePath;
 
     public string? BackupPath { get; private set; }
@@ -120,13 +131,13 @@ internal sealed class LodReviewDialog : Form
         _exportMode = exportMode;
         _gitHistory = GitFileHistory.Describe(rootPath, sourcePath);
         _sourceStats = ClothingLodGenerator.Analyze(sourcePath);
-        Text = "BLRP Clothing LOD Review";
+        Text = _exportMode ? "Optimise a copy of a clothing model" : "Review clothing model optimisation";
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(980, 680);
         ClientSize = new Size(1200, 760);
         BackColor = Color.FromArgb(12, 12, 28);
         ForeColor = Color.White;
-        Font = new Font("Consolas", 9F);
+        Font = new Font("Segoe UI", 10F);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
         _afterLod.Items.AddRange([ClothingPreviewLod.High, ClothingPreviewLod.Medium, ClothingPreviewLod.Low]);
@@ -144,14 +155,31 @@ internal sealed class LodReviewDialog : Form
         _generate.Click += async (_, _) => await GenerateAsync();
         _apply.Click += (_, _) => Apply();
         _apply.Enabled = false;
-        if (_exportMode) _apply.Text = "EXPORT REVIEWED FILES";
+        _apply.Text = _exportMode ? "Export as new folder…" : "Apply to repo model…";
+        _generate.Text = "Build preview";
+        _medium.AccessibleName = "Medium detail percentage";
+        _low.AccessibleName = "Low detail percentage";
+        _highTargetMode.AccessibleName = "High detail target unit";
+        _highTarget.AccessibleName = "High detail target value";
+        _highMode.AccessibleName = "High detail optimisation mode";
+        _afterLod.AccessibleName = "Candidate detail level";
+        _distance.AccessibleName = "Preview zoom";
+        _before.AccessibleName = "Original model preview";
+        _after.AccessibleName = "Candidate model preview";
+        foreach (NumericUpDown field in new[] { _medium, _low, _highTarget })
+            field.ValueChanged += (_, _) => InvalidateCandidate();
+        foreach (ComboBox field in new[] { _highTargetMode, _highMode })
+            field.SelectedIndexChanged += (_, _) => InvalidateCandidate();
+        foreach (CheckBox field in new[] { _aggressiveLow, _optimizeHigh })
+            field.CheckedChanged += (_, _) => InvalidateCandidate();
+        FormClosing += (_, e) => { if (_busy) e.Cancel = true; };
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 3 };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
         Control header = BuildHeader();
         root.Controls.Add(header, 0, 0);
         root.SetColumnSpan(header, 2);
@@ -171,13 +199,17 @@ internal sealed class LodReviewDialog : Form
             _optimizeHigh.Enabled = false;
             _aggressiveLow.Enabled = false;
             UpdateHighControls();
-            _status.Text = "CLOTH-SIMULATED MODEL / AUTOMATIC LODS DISABLED";
+            _medium.Enabled = _low.Enabled = false;
+            _status.Text = "This model has cloth simulation. Automatic optimisation is unavailable.";
             _status.ForeColor = Color.FromArgb(255, 180, 50);
         }
         else if (_sourceStats.HasMedium && _sourceStats.HasLow)
         {
-            _status.Text = "MEDIUM AND LOW ALREADY EXIST / HIGH OPTIMISATION IS OPTIONAL";
+            _status.Text = "Medium and Low already exist. Enable Optimise High to make a new candidate.";
         }
+        else _status.Text = _exportMode
+            ? "Choose settings, build a preview, then export a copy. Originals stay untouched."
+            : "Choose settings, then build a preview. Nothing is edited until you apply.";
         Shown += async (_, _) =>
         {
             try { await _before.LoadAsync(_sourcePath, ClothingPreviewLod.High, _texturePath); }
@@ -187,8 +219,9 @@ internal sealed class LodReviewDialog : Form
 
     private Control BuildHeader()
     {
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         string info = $"{Path.GetFileName(_sourcePath)}  /  {(_texturePath == null ? "NO MATCHING YTD" : Path.GetFileName(_texturePath))}";
@@ -201,18 +234,23 @@ internal sealed class LodReviewDialog : Form
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = Color.FromArgb(135, 206, 235)
         });
+        panel.Controls.Add(new Label
+        {
+            Text = "LOD means level of detail: High is the close-up model; Medium and Low are simpler distant models. Percentages target a share of High-detail polygons. Aggressive modes can change the shape more.",
+            Dock = DockStyle.Fill
+        }, 0, 1);
         var lodControls = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
-        lodControls.Controls.Add(new Label { Text = "MEDIUM %", AutoSize = true, Margin = new Padding(0, 11, 6, 0) });
+        lodControls.Controls.Add(new Label { Text = "Medium %", AutoSize = true, Margin = new Padding(0, 11, 6, 0) });
         lodControls.Controls.Add(_medium);
-        lodControls.Controls.Add(new Label { Text = "LOW %", AutoSize = true, Margin = new Padding(18, 11, 6, 0) });
+        lodControls.Controls.Add(new Label { Text = "Low %", AutoSize = true, Margin = new Padding(18, 11, 6, 0) });
         lodControls.Controls.Add(_low);
         lodControls.Controls.Add(_aggressiveLow);
         lodControls.Controls.Add(_generate);
-        lodControls.Controls.Add(new Label { Text = "AFTER VIEW", AutoSize = true, Margin = new Padding(18, 11, 6, 0) });
+        lodControls.Controls.Add(new Label { Text = "Compare", AutoSize = true, Margin = new Padding(18, 11, 6, 0) });
         lodControls.Controls.Add(_afterLod);
-        lodControls.Controls.Add(new Label { Text = "DISTANCE", AutoSize = true, Margin = new Padding(18, 11, 6, 0) });
+        lodControls.Controls.Add(new Label { Text = "Zoom", AutoSize = true, Margin = new Padding(18, 11, 6, 0) });
         lodControls.Controls.Add(_distance);
-        panel.Controls.Add(lodControls, 0, 1);
+        panel.Controls.Add(lodControls, 0, 2);
 
         var highControls = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
         highControls.Controls.Add(_optimizeHigh);
@@ -221,7 +259,7 @@ internal sealed class LodReviewDialog : Form
         highControls.Controls.Add(_highTarget);
         highControls.Controls.Add(new Label { Text = "MODE", AutoSize = true, Margin = new Padding(18, 11, 6, 0) });
         highControls.Controls.Add(_highMode);
-        panel.Controls.Add(highControls, 0, 2);
+        panel.Controls.Add(highControls, 0, 3);
         return panel;
     }
 
@@ -245,8 +283,9 @@ internal sealed class LodReviewDialog : Form
         panel.Controls.Add(_status, 0, 1);
         panel.Controls.Add(_apply, 1, 0);
         panel.SetRowSpan(_apply, 2);
-        Button cancel = Button("CANCEL");
+        Button cancel = Button("Close");
         cancel.Click += (_, _) => Close();
+        CancelButton = cancel;
         panel.Controls.Add(cancel, 2, 0);
         panel.SetRowSpan(cancel, 2);
         return panel;
@@ -262,70 +301,128 @@ internal sealed class LodReviewDialog : Form
         }
         float? highRatio = HighRatio();
         if (_optimizeHigh.Checked && highRatio is null) return;
-        SetBusy(true, "GENERATING REVIEW CANDIDATE...");
+        InvalidateCandidate();
+        float medium = (float)_medium.Value / 100, low = (float)_low.Value / 100;
+        bool aggressiveLow = _aggressiveLow.Checked, aggressiveHigh = _highMode.SelectedIndex == 1;
+        SetBusy(true, "Building a temporary preview. No source files are being edited.");
         try
         {
-            if (_candidatePath != null && File.Exists(_candidatePath)) File.Delete(_candidatePath);
             ClothingLodResult result = await Task.Run(() => ClothingLodGenerator.Generate(
-                _sourcePath,
-                (float)_medium.Value / 100,
-                (float)_low.Value / 100,
-                _aggressiveLow.Checked,
-                highRatio,
-                _highMode.SelectedIndex == 1));
+                _sourcePath, medium, low, aggressiveLow, highRatio, aggressiveHigh));
             _afterLod.SelectedItem = result.HighOptimized ? ClothingPreviewLod.High : ClothingPreviewLod.Medium;
             _candidatePath = result.CandidatePath;
             _candidateOptimizesHigh = result.HighOptimized;
             _stats.Text = FormatStats("BEFORE", result.Before) + "    " + FormatStats("AFTER", result.After);
             await _after.LoadAsync(_candidatePath, (ClothingPreviewLod)_afterLod.SelectedItem!, _texturePath);
             _apply.Enabled = true;
-            _status.Text = "CANDIDATE READY / ROTATE AND REVIEW BOTH VIEWS BEFORE APPLYING";
+            _status.ForeColor = Color.LightSkyBlue;
+            _status.Text = "Preview ready. Drag or use arrow keys to rotate; scroll or use +/- to zoom.";
+            if (_distance.SelectedIndex != 0) SetPreviewDistance();
         }
-        catch (Exception exception) { ShowError(exception.Message); }
+        catch (Exception exception) { InvalidateCandidate(); ShowError(exception.Message); }
         finally { SetBusy(false, string.Empty); }
     }
 
     private async void LoadAfterPreview()
     {
-        if (_candidatePath == null) return;
-        try { await _after.LoadAsync(_candidatePath, (ClothingPreviewLod)_afterLod.SelectedItem!, _texturePath); }
-        catch (Exception exception) { ShowError(exception.Message); }
+        if (_busy || _candidatePath == null) return;
+        SetBusy(true, "Loading the selected detail level…");
+        try
+        {
+            await _after.LoadAsync(_candidatePath, (ClothingPreviewLod)_afterLod.SelectedItem!, _texturePath, resetView: false);
+            _status.ForeColor = Color.LightSkyBlue;
+            _status.Text = "Preview ready. Drag or use arrow keys to rotate; scroll or use +/- to zoom.";
+        }
+        catch (Exception exception) { InvalidateCandidate(); ShowError(exception.Message); }
+        finally { SetBusy(false, string.Empty); }
     }
 
     private void Apply()
     {
-        if (_candidatePath == null) return;
+        if (_busy || _candidatePath == null) return;
         try
         {
             if (_exportMode)
             {
-                using var save = new SaveFileDialog
+                using var picker = new FolderBrowserDialog
                 {
-                    Title = "Export optimised YDD and matching YTDs",
-                    Filter = "Drawable dictionary (*.ydd)|*.ydd",
-                    FileName = Path.GetFileName(_sourcePath),
-                    InitialDirectory = Path.GetDirectoryName(_sourcePath),
-                    AddExtension = true,
-                    DefaultExt = "ydd"
+                    Description = "Choose where to create a new folder for the optimised model and matching textures",
+                    UseDescriptionForTitle = true,
+                    SelectedPath = Path.GetDirectoryName(_sourcePath)!
                 };
-                if (save.ShowDialog(this) != DialogResult.OK) return;
-                IReadOnlyList<string> files = ClothingLodGenerator.Export(
-                    _sourcePath, _candidatePath, save.FileName, _candidateOptimizesHigh);
-                BackupPath = $"EXPORTED {files.Count} FILE{(files.Count == 1 ? string.Empty : "S")} TO {Path.GetDirectoryName(save.FileName)}";
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                string name = Path.GetFileNameWithoutExtension(_sourcePath) + " - optimised";
+                string destination = Path.Combine(picker.SelectedPath, name);
+                for (int suffix = 2; Path.Exists(destination); suffix++)
+                    destination = Path.Combine(picker.SelectedPath, $"{name} ({suffix})");
+                string staging = Path.Combine(picker.SelectedPath, ".blrp-lod-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    IReadOnlyList<string> files = ClothingLodGenerator.Export(_sourcePath, _candidatePath,
+                        Path.Combine(staging, Path.GetFileName(_sourcePath)), _candidateOptimizesHigh);
+                    Directory.Move(staging, destination);
+                    BackupPath = $"Exported {files.Count} file(s) to {destination}";
+                }
+                finally
+                {
+                    if (Directory.Exists(staging)) DeleteStagedExport(staging);
+                }
             }
-            else BackupPath = ClothingLodGenerator.Apply(_sourcePath, _candidatePath, _rootPath, _candidateOptimizesHigh);
+            else
+            {
+                string backup = ImportDirectories.KeepLocalBackups ? "On; the original model will be backed up." : "Off; no local undo copy will be kept.";
+                if (MessageBox.Show(this, $"Replace this model file with the reviewed version?\n\n{_sourcePath}\n\nOnly this YDD changes. Textures and YMT metadata stay as they are.\nLocal backups: {backup}",
+                    "Apply to repo model", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                BackupPath = ClothingLodGenerator.Apply(_sourcePath, _candidatePath, _rootPath, _candidateOptimizesHigh);
+            }
             DialogResult = DialogResult.OK;
             Close();
         }
         catch (Exception exception) { ShowError(exception.Message); }
     }
 
+    private static void DeleteStagedExport(string staging)
+    {
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(staging)) File.Delete(file);
+            Directory.Delete(staging);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void InvalidateCandidate()
+    {
+        if (_candidatePath == null) return;
+        string path = _candidatePath;
+        _candidatePath = null;
+        _apply.Enabled = false;
+        _after.Clear();
+        _stats.Text = FormatStats("Current", _sourceStats);
+        _status.ForeColor = Color.LightSkyBlue;
+        _status.Text = "Settings changed. Build a fresh preview before applying or exporting.";
+        DeleteCandidate(path);
+    }
+
+    private static void DeleteCandidate(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     private void SetBusy(bool busy, string status)
     {
+        _busy = busy;
+        _medium.Enabled = _low.Enabled = _aggressiveLow.Enabled = _optimizeHigh.Enabled = !busy && _generationAllowed;
+        _afterLod.Enabled = !busy;
+        UpdateHighControls();
         Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
         _generate.Enabled = !busy && _generationAllowed;
         _apply.Enabled = !busy && _candidatePath != null;
-        if (busy) _status.Text = status;
+        if (busy) { _status.ForeColor = Color.LightSkyBlue; _status.Text = status; }
     }
 
     private float? HighRatio()
@@ -341,7 +438,7 @@ internal sealed class LodReviewDialog : Form
 
     private void UpdateHighControls()
     {
-        bool enabled = _generationAllowed && _optimizeHigh.Checked;
+        bool enabled = !_busy && _generationAllowed && _optimizeHigh.Checked;
         _highTargetMode.Enabled = enabled;
         _highTarget.Enabled = enabled;
         _highMode.Enabled = enabled;
@@ -375,7 +472,7 @@ internal sealed class LodReviewDialog : Form
 
     private void ShowError(string message)
     {
-        _status.Text = message.ToUpperInvariant();
+        _status.Text = message;
         _status.ForeColor = Color.FromArgb(255, 180, 50);
         MessageBox.Show(this, message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
@@ -389,14 +486,14 @@ internal sealed class LodReviewDialog : Form
         Width = 170,
         Height = 34,
         Margin = new Padding(12, 2, 0, 0),
-        BackColor = Color.FromArgb(100, 149, 237),
+        BackColor = Color.FromArgb(43, 80, 154),
         ForeColor = Color.White,
         FlatStyle = FlatStyle.Flat
     };
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && _candidatePath != null && File.Exists(_candidatePath)) File.Delete(_candidatePath);
+        if (disposing && _candidatePath != null) DeleteCandidate(_candidatePath);
         base.Dispose(disposing);
     }
 }
@@ -414,10 +511,15 @@ internal sealed class LodMeshPreview : Control
     public LodMeshPreview()
     {
         DoubleBuffered = true;
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
+        AccessibleDescription = "Arrow keys rotate the model. Plus and minus zoom. Home resets the view.";
         BackColor = Color.FromArgb(14, 14, 30);
+        GotFocus += (_, _) => Invalidate();
+        LostFocus += (_, _) => Invalidate();
         _settle.Tick += (_, _) => { _settle.Stop(); Render(); };
         Resize += (_, _) => RenderInteractive();
-        MouseDown += (_, e) => _lastMouse = e.Location;
+        MouseDown += (_, e) => { Focus(); _lastMouse = e.Location; };
         MouseMove += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
@@ -438,6 +540,35 @@ internal sealed class LodMeshPreview : Control
         Render();
     }
 
+    public void Clear()
+    {
+        _settle.Stop();
+        _scene = null;
+        _frame?.Dispose();
+        _frame = null;
+        Invalidate();
+    }
+
+    protected override bool IsInputKey(Keys keyData) => (keyData & Keys.KeyCode) is
+        Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        switch (e.KeyCode)
+        {
+            case Keys.Left: _yaw -= .18f; break;
+            case Keys.Right: _yaw += .18f; break;
+            case Keys.Up: _pitch = Math.Clamp(_pitch - .18f, -1.5f, 1.5f); break;
+            case Keys.Down: _pitch = Math.Clamp(_pitch + .18f, -1.5f, 1.5f); break;
+            case Keys.Add: case Keys.Oemplus: _zoom = Math.Min(_zoom * 1.12f, 4f); break;
+            case Keys.Subtract: case Keys.OemMinus: _zoom = Math.Max(_zoom * .89f, .25f); break;
+            case Keys.Home: _yaw = -.65f; _pitch = .35f; _zoom = 1; break;
+            default: base.OnKeyDown(e); return;
+        }
+        e.Handled = true;
+        RenderInteractive();
+    }
+
     public void SetZoom(float zoom)
     {
         _zoom = Math.Clamp(zoom, 0.25f, 4f);
@@ -452,8 +583,13 @@ internal sealed class LodMeshPreview : Control
             e.Graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
             e.Graphics.DrawImage(_frame, ClientRectangle);
         }
-        else TextRenderer.DrawText(e.Graphics, "GENERATE TO PREVIEW", Font, ClientRectangle, ForeColor,
+        else TextRenderer.DrawText(e.Graphics, "No model preview yet", Font, ClientRectangle, ForeColor,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        if (Focused && Width > 4 && Height > 4)
+        {
+            using var pen = new Pen(Color.LightSkyBlue, 2);
+            e.Graphics.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+        }
     }
 
     private void RenderInteractive()

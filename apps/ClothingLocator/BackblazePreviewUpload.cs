@@ -12,14 +12,56 @@ internal sealed record PreviewUploadResult(string PublicUrl, int Uploaded, int U
 
 internal static class BackblazePreviewUpload
 {
+    internal static ClothingPreviewManifest ReadPublicExport(string output)
+    {
+        string path = Path.Combine(output, ClothingPreviewExporter.ManifestName);
+        if (!File.Exists(path)) throw new InvalidDataException("Render public thumbnails to this folder before publishing.");
+        var manifest = JsonSerializer.Deserialize<ClothingPreviewManifest>(File.ReadAllText(path));
+        ValidatePublicExport(manifest);
+        return manifest!;
+    }
+
+    private static void ValidatePublicExport(ClothingPreviewManifest? manifest)
+    {
+        if (manifest is not { Version: 1, Completed: true, PublicOnly: true }
+            || manifest.PublishPolicyVersion != ClothingPreviewExporter.CurrentPublishPolicyVersion
+            || manifest.Images == null || manifest.Images.Count == 0 || manifest.Errors == null
+            || manifest.Images.Values.Any(image => image == null || image.Restriction != null))
+            throw new InvalidDataException("This folder does not have a completed public-only render. Turn off restricted thumbnails and render again.");
+        if (manifest.Errors.Count > 0)
+            throw new InvalidDataException($"The render has {manifest.Errors.Count:N0} errors. Fix them and render again before publishing.");
+
+    }
+
+    internal static void CheckCurrentRestrictions(ClothingPreviewManifest manifest, string blacklistDirectory)
+    {
+        if (manifest.BlacklistDirectory == null ||
+            !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(blacklistDirectory)),
+                Path.TrimEndingDirectorySeparator(manifest.BlacklistDirectory), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The staged thumbnails used a different blacklist folder. Render again with the current folder.");
+        CheckCurrentRestrictions(manifest, ClothingBlacklist.ReadPreviewRestrictions(blacklistDirectory));
+    }
+
+    private static void CheckCurrentRestrictions(ClothingPreviewManifest manifest, IReadOnlyDictionary<string, string> rules)
+    {
+        foreach ((string key, ClothingPreviewImage image) in manifest.Images)
+        {
+            string drawable = $"{image.Gender}/{image.Category}/{image.Drawable}";
+            if (key != $"{drawable}/{image.Texture}" || rules.ContainsKey(drawable + "/*") || rules.ContainsKey(key))
+                throw new InvalidDataException("A rendered thumbnail is now restricted or cannot be verified. Render again with the current blacklist folder.");
+        }
+    }
+
     internal static async Task<PreviewUploadResult> RunAsync(string output, string bucketName, string keyId, string applicationKey,
-        IProgress<PreviewUploadProgress>? progress, CancellationToken cancellationToken, HttpMessageHandler? handler = null)
+        IProgress<PreviewUploadProgress>? progress, CancellationToken cancellationToken,
+        string? blacklistDirectory, ClothingPreviewManifest? approved = null, HttpMessageHandler? handler = null)
     {
         if (string.IsNullOrWhiteSpace(bucketName) || string.IsNullOrWhiteSpace(keyId) || string.IsNullOrWhiteSpace(applicationKey))
             throw new ArgumentException("Enter the Backblaze bucket name, application key ID and application key.");
-        var manifest = JsonSerializer.Deserialize<ClothingPreviewManifest>(
-            await File.ReadAllTextAsync(Path.Combine(output, ClothingPreviewExporter.ManifestName), cancellationToken));
-        if (manifest == null || !manifest.Completed) throw new InvalidDataException("Complete the preview export before uploading.");
+        ClothingPreviewManifest manifest = approved ?? ReadPublicExport(output);
+        ValidatePublicExport(manifest);
+        if (blacklistDirectory != null) CheckCurrentRestrictions(manifest, blacklistDirectory);
+        else if (handler == null) throw new InvalidDataException("Choose the current blacklist folder before publishing.");
         using var client = handler == null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
         client.Timeout = TimeSpan.FromMinutes(2);
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.backblazeb2.com/b2api/v4/b2_authorize_account");
@@ -152,14 +194,42 @@ internal static class BackblazePreviewUpload
     internal static void SelfTest(string output)
     {
         using var handler = new UploadCheckHandler();
-        PreviewUploadResult first = RunAsync(output, "check-bucket", "test-id", "test-key", null, CancellationToken.None, handler).GetAwaiter().GetResult();
-        PreviewUploadResult cached = RunAsync(output, "check-bucket", "test-id", "test-key", null, CancellationToken.None, handler).GetAwaiter().GetResult();
+        void ExpectRejected(Action action, string reason)
+        {
+            try { action(); }
+            catch (InvalidDataException) { return; }
+            throw new InvalidOperationException("The publisher accepted " + reason + ".");
+        }
+        ClothingPreviewManifest rejected = ReadPublicExport(output);
+        void TryRejected() => RunAsync(output, "check-bucket", "test-id", "test-key", null,
+            CancellationToken.None, null, rejected, handler).GetAwaiter().GetResult();
+        rejected.Completed = false;
+        ExpectRejected(TryRejected, "an incomplete render");
+        rejected.Completed = true;
+        rejected.PublishPolicyVersion = 0;
+        ExpectRejected(TryRejected, "an older manifest without verified classification");
+        rejected.PublishPolicyVersion = ClothingPreviewExporter.CurrentPublishPolicyVersion;
+        rejected.PublicOnly = false;
+        ExpectRejected(TryRejected, "a local-review render");
+        rejected.PublicOnly = true;
+        rejected.Errors["test"] = "example source error";
+        ExpectRejected(TryRejected, "a render with source errors");
+        rejected.Errors.Clear();
+        var entry = rejected.Images.First();
+        rejected.Images[entry.Key] = entry.Value with { Restriction = "test-group" };
+        ExpectRejected(TryRejected, "a restricted image in a public manifest");
+        rejected.Images[entry.Key] = entry.Value;
+        ExpectRejected(() => CheckCurrentRestrictions(rejected, new Dictionary<string, string> { [entry.Key] = "test-group" }),
+            "an item restricted since the render");
+        if (handler.Requests != 0) throw new InvalidOperationException("Rejected previews attempted a network request.");
+        PreviewUploadResult first = RunAsync(output, "check-bucket", "test-id", "test-key", null, CancellationToken.None, null, handler: handler).GetAwaiter().GetResult();
+        PreviewUploadResult cached = RunAsync(output, "check-bucket", "test-id", "test-key", null, CancellationToken.None, null, handler: handler).GetAwaiter().GetResult();
         if (first.Uploaded < 1 || cached.Uploaded != 0 || cached.Unchanged != first.Uploaded || handler.Retries != 1)
             throw new InvalidOperationException("Backblaze upload, retry or unchanged-file checks failed.");
         handler.Public = false;
         try
         {
-            RunAsync(output, "check-bucket", "test-id", "test-key", null, CancellationToken.None, handler).GetAwaiter().GetResult();
+            RunAsync(output, "check-bucket", "test-id", "test-key", null, CancellationToken.None, null, handler: handler).GetAwaiter().GetResult();
             throw new InvalidOperationException("A private bucket was reported as publicly readable.");
         }
         catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Unauthorized) { }
@@ -169,12 +239,14 @@ internal static class BackblazePreviewUpload
     {
         private readonly ConcurrentDictionary<string, byte[]> _files = new();
         public int Retries;
+        public int Requests;
         public bool Public = true;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             HttpResponseMessage Json(object value) => new(HttpStatusCode.OK)
             { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
+            Interlocked.Increment(ref Requests);
             string path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("b2_authorize_account")) return Json(new
             {

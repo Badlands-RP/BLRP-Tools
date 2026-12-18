@@ -177,7 +177,39 @@ internal static class BlacklistBundle
         }
     }
 
-    public static BlacklistImportResult Reimport(string rootPath, string bundlePath)
+    public static string[] ReviewReimport(string rootPath, string bundlePath)
+    {
+        string[] paths;
+        if (Path.GetExtension(bundlePath).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            using ZipArchive archive = ZipFile.OpenRead(bundlePath);
+            using Stream stream = (archive.GetEntry(ManifestFileName) ??
+                throw new InvalidDataException($"{ManifestFileName} was not found in the ZIP.")).Open();
+            paths = ReadManifestPaths(stream);
+        }
+        else
+        {
+            using FileStream stream = File.OpenRead(bundlePath);
+            paths = ReadManifestPaths(stream);
+        }
+        foreach (string relative in paths)
+        {
+            string path = GetContainedPath(Path.GetFullPath(rootPath), relative);
+            if (!File.Exists(path)) throw new FileNotFoundException("The matching repository asset was not found.", path);
+        }
+        return paths;
+    }
+
+    private static string[] ReadManifestPaths(Stream stream)
+    {
+        BlacklistBundleManifest manifest = JsonSerializer.Deserialize<BlacklistBundleManifest>(stream)
+            ?? throw new InvalidDataException("The clothing export manifest is invalid.");
+        if (manifest.Version != 1 || manifest.Files is not { Length: > 0 })
+            throw new InvalidDataException("The clothing export manifest is empty or unsupported.");
+        return manifest.Files.Select(ValidateRelativeAssetPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public static BlacklistImportResult Reimport(string rootPath, string bundlePath, IReadOnlyList<string>? reviewedPaths = null)
     {
         string fullBundle = Path.GetFullPath(bundlePath);
         string? temporaryDirectory = null;
@@ -208,24 +240,20 @@ internal static class BlacklistBundle
                 throw new InvalidDataException($"{ManifestFileName} was not found in the export.");
             }
 
-            BlacklistBundleManifest manifest = JsonSerializer.Deserialize<BlacklistBundleManifest>(File.ReadAllText(manifestPath))
-                ?? throw new InvalidDataException("The clothing export manifest is invalid.");
-            if (manifest.Version != 1 || manifest.Files.Length == 0)
-            {
-                throw new InvalidDataException("The clothing export manifest is empty or unsupported.");
-            }
+            string[] paths;
+            using (FileStream stream = File.OpenRead(manifestPath)) paths = ReadManifestPaths(stream);
+            if (reviewedPaths != null && !paths.SequenceEqual(reviewedPaths, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("The bundle file list changed after review. Review the bundle again.");
 
             string fullRoot = Path.GetFullPath(rootPath);
-            var replacements = manifest.Files
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+            var replacements = paths
                 .Select(relative =>
                 {
-                    string normalized = ValidateRelativeAssetPath(relative);
-                    string source = GetContainedPath(sourceRoot, normalized);
-                    string target = GetContainedPath(fullRoot, normalized);
+                    string source = GetContainedPath(sourceRoot, relative);
+                    string target = GetContainedPath(fullRoot, relative);
                     if (!File.Exists(source)) throw new FileNotFoundException("An exported asset is missing.", source);
                     if (!File.Exists(target)) throw new FileNotFoundException("The matching repository asset was not found.", target);
-                    return (Source: source, Target: target, Relative: normalized);
+                    return (Source: source, Target: target, Relative: relative);
                 })
                 .ToArray();
 
@@ -308,7 +336,8 @@ internal static class BlacklistBundle
         {
             foreach (int textureIndex in textureRestrictions.Keys.Order())
             {
-                if (textureIndex < allTextures.Count) files.Add(allTextures[textureIndex]);
+                string[] matches = allTextures.Where(path => TextureIndex(path) == textureIndex).ToArray();
+                if (matches.Length == 1) files.Add(matches[0]);
                 else missing.Add(textureIndex);
             }
             scope = "TEXTURE " + string.Join(", ", textureRestrictions.OrderBy(pair => pair.Key)
@@ -317,6 +346,13 @@ internal static class BlacklistBundle
 
         missingTextures += missing.Count;
         items.Add(new BlacklistAssetItem(entry, globalIndex, scope, files, missing));
+    }
+
+    private static int TextureIndex(string path)
+    {
+        Match match = Regex.Match(Path.GetFileName(path), @"_diff_\d+_(?<variant>[a-z])(?:_|\.)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return match.Success ? char.ToLowerInvariant(match.Groups["variant"].Value[0]) - 'a' : -1;
     }
 
     private static void WriteBundle(
@@ -424,11 +460,15 @@ internal static class BlacklistBundle
             ExportDirectory(root, "Angels of Death", angels.Items, exported);
             string zipPath = Path.Combine(root, "angels.zip");
             ExportZip(root, "Angels of Death", angels.Items, zipPath);
-            BlacklistImportResult zipImport = Reimport(root, zipPath);
+            string[] zipReview = ReviewReimport(root, zipPath);
+            BlacklistImportResult zipImport = Reimport(root, zipPath, zipReview);
             string exportedModel = Path.Combine(exported, Path.GetRelativePath(root, firstModel));
             File.WriteAllText(exportedModel, "first-edited");
             BlacklistImportResult imported = Reimport(root, Path.Combine(exported, ManifestFileName));
-            return zipImport.FileCount == 4 &&
+            File.Move(firstTextureB, firstTextureB.Replace("_b_uni", "_c_uni"));
+            BlacklistAssetItem sparse = Find(root, catalog, "LEO").Items.Single();
+            return sparse.TextureCount == 0 && sparse.MissingTextureIndexes.SequenceEqual([1]) &&
+                zipReview.Length == 4 && zipImport.FileCount == 4 &&
                 imported.FileCount == 4 &&
                 File.ReadAllText(firstModel) == "first-edited" &&
                 (ImportDirectories.KeepLocalBackups

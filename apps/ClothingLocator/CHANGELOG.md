@@ -2,6 +2,12 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.6
+
+- Kept results and outfits in place when switching tasks. Moved new-item access settings under Import & Edit.
+- Added single-item model and texture ZIPs, optional Advanced lookup numbering, and separate public thumbnail publishing.
+- Added clearer write previews, stale-workspace safeguards, and safer external model optimisation export.
+
 ## 1.9.5
 
 - Shoe imports generate creature metadata for all occupied shoe slots, including shoes with zero heel height. Deleting a shoe updates the same metadata.

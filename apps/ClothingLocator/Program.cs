@@ -5,7 +5,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length == 2 && args[0] == "--batch-previews")
+        if (args is ["--layout-self-test"])
+        {
+            ApplicationConfiguration.Initialize();
+            return MainForm.LayoutSelfTest() ? 0 : 1;
+        }        if (args.Length == 2 && args[0] == "--batch-previews")
         {
             ApplicationConfiguration.Initialize();
             Application.Run(new PreviewExportDialog(args[1]) { ShowInTaskbar = true });
@@ -163,6 +167,8 @@ internal static class Program
             return ClothingCatalog.SelfTest(rootPath) &&
                 ClothingBlacklist.SelfTest() &&
                 BlacklistBundle.SelfTest() &&
+                SelectedItemExport.SelfTest() &&
+                OutfitPreviewRequest.SelfTest() &&
                 ClothingImporter.QualitySelfTest(rootPath) &&
                 BlacklistGroupPicker.SelfTest() && ImportDirectories.SelfTest() &&
                 BusinessDirectory.Normalize([" Zebra ", "alpha", "ALPHA"]).SequenceEqual(["alpha", "Zebra"]) &&

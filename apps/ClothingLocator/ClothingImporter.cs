@@ -40,6 +40,14 @@ internal sealed record ClothingImportPlan(
 }
 
 internal sealed record ClothingTextureImportResult(string TexturePath, int TextureCount, string Compression);
+internal sealed class ClothingTextureBatchException(
+    IReadOnlyList<ClothingTextureImportResult> completed, string failedPath, int total, Exception inner)
+    : InvalidOperationException(
+        $"Imported {completed.Count} of {total} selected textures before {Path.GetFileName(failedPath)} failed: {inner.Message}", inner)
+{
+    public IReadOnlyList<ClothingTextureImportResult> Completed { get; } = completed.ToArray();
+}
+
 internal sealed record ClothingMetadataUpdateResult(string? BackupDirectory, string CreatureMetadataPath);
 internal sealed record ShoeSettings(float HeelHeight, string ShoeSound);
 internal sealed record YmtSettings(string Audio, uint Flags, string RenderFlag, float HeelHeight, float HairScale);
@@ -922,9 +930,7 @@ internal static class ClothingImporter
             }
             catch (Exception exception)
             {
-                throw new InvalidOperationException(
-                    $"Imported {results.Count} of {sourceTexturePaths.Count} selected textures before {Path.GetFileName(sourceTexturePath)} failed: {exception.Message}",
-                    exception);
+                throw new ClothingTextureBatchException(results, sourceTexturePath, sourceTexturePaths.Count, exception);
             }
         }
         return results;

@@ -15,7 +15,7 @@ internal static class BlacklistGroupPicker
 
         using var form = new Form
         {
-            Text = itemTitle ?? "Combine blacklist groups",
+            Text = itemTitle ?? "Allow multiple groups",
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -42,7 +42,7 @@ internal static class BlacklistGroupPicker
         }
 
         var chosen = new HashSet<string>(selected, StringComparer.OrdinalIgnoreCase);
-        var search = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Search blacklist groups...", AccessibleName = "Search blacklist groups" };
+        var search = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Find access groups...", AccessibleName = "Search blacklist groups" };
         bool filtering = false;
         list.ItemCheck += (_, e) =>
         {
@@ -69,8 +69,8 @@ internal static class BlacklistGroupPicker
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.Controls.Add(new Label
         {
-            Text = (itemTitle == null ? "SELECT TWO OR MORE GROUPS" : "SELECT ONE OR MORE GROUPS") +
-                "\nAccess is granted when any selected group matches.",
+            Text = (itemTitle == null ? "Choose two or more groups. This only sets an access choice." : "Choose who can wear the whole model. This writes a local access rule.") +
+                "\nMembership in any selected group is enough.",
             Dock = DockStyle.Fill,
             ForeColor = Color.FromArgb(135, 206, 235),
             Font = new Font("Cascadia Mono", 9F, FontStyle.Bold)
@@ -79,7 +79,7 @@ internal static class BlacklistGroupPicker
         layout.Controls.Add(list, 0, 2);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-        var combine = CreateButton(itemTitle == null ? "COMBINE" : "BLACKLIST", Color.FromArgb(100, 149, 237));
+        var combine = CreateButton(itemTitle == null ? "Use groups" : "Save access rule", Color.FromArgb(100, 149, 237));
         var cancel = CreateButton("CANCEL", Color.FromArgb(40, 40, 80));
         string? result = null;
         combine.Click += (_, _) =>

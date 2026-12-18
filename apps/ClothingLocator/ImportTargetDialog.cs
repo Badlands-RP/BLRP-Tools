@@ -4,72 +4,58 @@ internal sealed class ImportTargetDialog : Form
 {
     private readonly ListBox _targets = new();
     private readonly Label _details = new();
+    private readonly Button _import = ActionButton("Import item", true);
     private readonly IReadOnlyList<ClothingImportPlan> _plans;
 
     public ImportTargetDialog(IReadOnlyList<ClothingImportPlan> plans)
     {
         _plans = plans;
-        Text = "Choose clothing addon target";
+        Text = "Review new clothing item";
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ShowInTaskbar = false;
-        ClientSize = new Size(720, 330);
-        BackColor = Color.FromArgb(12, 12, 28);
+        MaximizeBox = MinimizeBox = ShowInTaskbar = false;
+        ClientSize = new Size(820, 420);
+        BackColor = Color.FromArgb(19, 24, 34);
         ForeColor = Color.White;
-        Font = new Font("Cascadia Mono", 9F);
+        Font = new Font("Segoe UI", 10F);
         Padding = new Padding(20);
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
-        layout.Controls.Add(Label("CHOOSE TARGET ADDON PACK", 15F, Color.White, FontStyle.Bold), 0, 0);
-        ClothingImportPlan first = plans[0];
-        layout.Controls.Add(Label(
-            $"{first.Gender.ToString().ToUpperInvariant()} / {first.Component.Code.ToUpperInvariant()} / " +
-            $"{first.TexturePaths.Count} TEXTURE{(first.TexturePaths.Count == 1 ? string.Empty : "S")}",
-            9F,
-            Color.FromArgb(135, 206, 235),
-            FontStyle.Bold), 0, 1);
-
+        var plan = plans[0];
+        layout.Controls.Add(Note("Choose the new item’s slot", 15F, Color.White, FontStyle.Bold), 0, 0);
+        layout.Controls.Add(Note($"{plan.Gender} · {plan.Component.Display} · {plan.TexturePaths.Count} texture(s)" +
+            Environment.NewLine + "Choosing a slot doesn't change any files.", 10F, Color.LightSkyBlue, FontStyle.Regular), 0, 1);
         _targets.Dock = DockStyle.Fill;
-        _targets.BackColor = Color.FromArgb(30, 30, 60);
+        _targets.BackColor = Color.FromArgb(33, 42, 55);
         _targets.ForeColor = Color.White;
         _targets.BorderStyle = BorderStyle.FixedSingle;
         _targets.IntegralHeight = false;
-        _targets.Font = new Font("Cascadia Mono", 10F, FontStyle.Bold);
-        foreach (ClothingImportPlan plan in plans)
-        {
-            _targets.Items.Add(
-                $"ADDON {plan.Pack}   {(plan.ReusesSlot ? "REUSE" : "NEXT")} SLOT {plan.PackDrawableIndex:000}   " +
-                $"{plan.RemainingSlots,3} APPEND SLOTS LEFT   CLOTHING #{plan.GlobalIndex}");
-        }
+        _targets.AccessibleName = "Available in-game clothing slots";
+        foreach (ClothingImportPlan row in plans)
+            _targets.Items.Add($"In-game #{row.GlobalIndex}   ·   Add-on {row.Pack}   ·   " +
+                $"{(row.ReusesSlot ? "Reuse empty slot" : "Use next slot")} {row.PackDrawableIndex:000}   ·   " +
+                $"{row.RemainingSlots} slots left after import");
         _targets.SelectedIndexChanged += (_, _) => UpdateDetails();
-        _targets.DoubleClick += (_, _) => Confirm();
         layout.Controls.Add(_targets, 0, 2);
-
         _details.Dock = DockStyle.Fill;
         _details.TextAlign = ContentAlignment.MiddleLeft;
-        _details.ForeColor = Color.FromArgb(180, 200, 215);
         layout.Controls.Add(_details, 0, 3);
-
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-        var import = Button("IMPORT", true);
-        var cancel = Button("CANCEL", false);
-        import.Click += (_, _) => Confirm();
+        var cancel = ActionButton("Cancel", false);
+        _import.Click += (_, _) => Confirm();
         cancel.Click += (_, _) => DialogResult = DialogResult.Cancel;
-        buttons.Controls.Add(import);
+        buttons.Controls.Add(_import);
         buttons.Controls.Add(cancel);
         layout.Controls.Add(buttons, 0, 4);
         Controls.Add(layout);
-
-        AcceptButton = import;
         CancelButton = cancel;
+        Shown += (_, _) => cancel.Focus();
         _targets.SelectedIndex = 0;
     }
 
@@ -79,11 +65,12 @@ internal sealed class ImportTargetDialog : Form
     {
         if (_targets.SelectedIndex < 0) return;
         ClothingImportPlan plan = _plans[_targets.SelectedIndex];
-        _details.Text = $"{plan.ModelFileName}  /  YMT {plan.CountAfterImport}/128" +
-            (plan.CountAfterImport >= 120 ? "  /  LOW CAPACITY" : string.Empty);
-        _details.ForeColor = plan.CountAfterImport >= 120
-            ? Color.FromArgb(255, 180, 50)
-            : Color.FromArgb(180, 200, 215);
+        _details.Text = $"Writes model, textures and game settings in {plan.RootPath}" + Environment.NewLine +
+            $"Add-on {plan.Pack} · #{plan.GlobalIndex} · {plan.CountAfterImport}/128 slots used" +
+            (plan.CountAfterImport >= 120 ? " · Near capacity" : "") +
+            (plan.ReusesSlot ? Environment.NewLine + "Existing access rules on this number may still apply." : "");
+        _details.ForeColor = plan.CountAfterImport >= 120 ? Color.FromArgb(255, 192, 92) : Color.FromArgb(200, 213, 231);
+        _import.Text = $"Import item #{plan.GlobalIndex}";
     }
 
     private void Confirm()
@@ -93,24 +80,17 @@ internal sealed class ImportTargetDialog : Form
         DialogResult = DialogResult.OK;
     }
 
-    private static Label Label(string text, float size, Color color, FontStyle style) => new()
+    private static Label Note(string text, float size, Color color, FontStyle style) => new()
     {
-        Text = text,
-        Dock = DockStyle.Fill,
-        TextAlign = ContentAlignment.MiddleLeft,
-        ForeColor = color,
-        Font = new Font("Cascadia Mono", size, style)
+        Text = text, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = color,
+        Font = new Font("Segoe UI", size, style)
     };
 
-    private static Button Button(string text, bool primary) => new()
+    private static Button ActionButton(string text, bool primary) => new()
     {
-        Text = text,
-        Width = 110,
-        Height = 34,
-        BackColor = primary ? Color.FromArgb(100, 149, 237) : Color.FromArgb(40, 40, 80),
-        ForeColor = Color.White,
-        FlatStyle = FlatStyle.Flat,
-        Font = new Font("Cascadia Mono", 9F, FontStyle.Bold),
-        DialogResult = primary ? DialogResult.None : DialogResult.Cancel
+        Text = text, Width = 170, Height = 34,
+        BackColor = primary ? Color.FromArgb(24, 85, 165) : Color.FromArgb(47, 58, 73),
+        ForeColor = Color.White, FlatStyle = FlatStyle.Flat,
+        Font = new Font("Segoe UI", 10F, FontStyle.Bold)
     };
 }
