@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.57
+
+- Replace one existing clothing texture from Import & Edit, with an automatic backup. Keeps the model, other variants, clothing number, and access rules unchanged.
+- Remember the selected clothing repo across restarts, even when its drive is temporarily unavailable.
+- Choose System, Light, or Dark in grzyClothTool appearance settings. The choice is saved.
+
 ## v1.0.56
 
 - Clothing Utility 1.10.6 adds a stable task layout, clearer import/access controls, and individual clothing ZIP exports.

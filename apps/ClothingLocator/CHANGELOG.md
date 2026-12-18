@@ -2,6 +2,12 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.7
+
+- Replace one existing clothing texture from Import & Edit, with an automatic backup. Keeps the model, other variants, clothing number, and access rules unchanged.
+- Remember the selected clothing repo across restarts, even when its drive is temporarily unavailable.
+- Choose System, Light, or Dark in grzyClothTool appearance settings. The choice is saved.
+
 ## 1.10.6
 
 - Kept results and outfits in place when switching tasks. Moved new-item access settings under Import & Edit.
