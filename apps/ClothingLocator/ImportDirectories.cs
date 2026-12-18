@@ -4,13 +4,29 @@ namespace BLRP.ClothingLocator;
 
 internal sealed class ImportDirectories
 {
-    private static readonly string SettingsPath = Path.Combine(
+    private static string _settingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BLRP-Tools", "clothing-import-folders.json");
     public string? Model { get; set; }
     public string? Texture { get; set; }
     public bool KeepBackups { get; set; }
+    public string? Workspace { get; set; }
     private static ImportDirectories? _current;
-    private static ImportDirectories Current => _current ??= Load(SettingsPath);
+    private static ImportDirectories Current => _current ??= Load(_settingsPath);
+
+    public static string? RememberedWorkspace => string.IsNullOrWhiteSpace(Current.Workspace) ? null : Current.Workspace;
+
+    public static void RememberWorkspace(string folder)
+    {
+        if (string.Equals(Current.Workspace, folder, StringComparison.OrdinalIgnoreCase)) return;
+        Current.Workspace = folder;
+        Save();
+    }
+
+    internal static void UseWorkspaceSelfTestSettings(string path)
+    {
+        _settingsPath = path;
+        _current = null;
+    }
 
     public static bool KeepLocalBackups
     {
@@ -38,8 +54,8 @@ internal sealed class ImportDirectories
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(Current));
+            Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+            File.WriteAllText(_settingsPath, JsonSerializer.Serialize(Current));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

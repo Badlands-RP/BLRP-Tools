@@ -3,7 +3,7 @@
 Find, inspect, and manage streamed clothing without guessing which workspace is active.
 
 - **Find & Preview:** Choose the character, category, and in-game number. The first custom number is calculated by default. Use **Advanced** to override lookup for the current workspace, gender and category for this session without renumbering files. **Export selected item** saves one model and every matching texture to a ZIP. Custom ZIPs include a reimport manifest.
-- **Import & Edit:** Add an item or variant, replace a model, or edit its settings. **Who can wear the new item?** applies only to new model imports and copies; textures have their own access prompt. **Set item access** applies to the existing selection.
+- **Import & Edit:** Add an item or variant, replace a model, or edit its settings. **Replace one texture...** swaps an installed single-texture YTD variant and backs up its original. The clothing number, access, model, and other variants stay unchanged. **Who can wear the new item?** applies only to new model imports and copies; textures have their own access prompt. **Set item access** applies to the existing selection.
 - **Quality:** Scan warnings and compare LOD changes before applying or saving a copy.
 - **Store Tools:** Open a group bundle or render thumbnails to a local staging folder. Public publishing is a separate confirmation and rejects restricted images.
 
@@ -12,7 +12,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 ## Run
 
 Open `app\BLRP.ClothingUtility.exe`. The normal development build targets the
-installed .NET 8 Windows Desktop runtime and defaults to `D:\BadlandsRP_EUP`.
+installed .NET 8 Windows Desktop runtime. The utility remembers the EUP folder per Windows user. On first launch it offers `D:\BadlandsRP_EUP` if that folder exists.
 
 The GTA location and active FiveM game build are read automatically from CitizenFX.ini.
 Search results show the number of indexed YTD textures available for each model.

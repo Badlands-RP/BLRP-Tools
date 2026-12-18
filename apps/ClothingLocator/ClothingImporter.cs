@@ -1019,6 +1019,129 @@ internal static class ClothingImporter
         }
     }
 
+    public static string ReplaceTextureVariant(ClothingCatalog catalog, ClothingEntry item, string targetPath,
+        string sourcePath, bool optimizeCompression)
+    {
+        string model = Path.GetFullPath(item.FilePath);
+        string destination = Path.GetFullPath(targetPath);
+        string source = Path.GetFullPath(sourcePath);
+        string modelRelative = Path.GetRelativePath(catalog.RootPath, model);
+        if (Path.IsPathRooted(modelRelative) || modelRelative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+            !File.Exists(model) || !catalog.FindTextures(item).Contains(destination, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The selected texture is no longer an existing variant of this item in the scanned workspace.");
+        if (!Path.GetExtension(source).Equals(".ytd", StringComparison.OrdinalIgnoreCase) || !File.Exists(source))
+            throw new InvalidDataException("Choose an existing .ytd file for the replacement.");
+        if (source.Equals(destination, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Choose a separate edited YTD, not the texture already in the clothing slot.");
+
+        byte[] original = File.ReadAllBytes(destination);
+        TextureDictionary oldDictionary = LoadYtd(destination, original).TextureDict ??
+            throw new InvalidDataException("The existing variant has no readable texture dictionary.");
+        if (oldDictionary.Textures?.data_items is not [var oldTexture] ||
+            oldDictionary.TextureNameHashes?.data_items is not [var oldHash] ||
+            string.IsNullOrWhiteSpace(oldTexture.Name) || oldHash != JenkHash.GenHash(oldTexture.Name.ToLowerInvariant()))
+            throw new InvalidDataException("The existing variant does not have one standard named texture. It was not changed.");
+
+        YtdFile incoming = PrepareTexture(source, optimizeCompression);
+        Texture newTexture = incoming.TextureDict.Textures.data_items[0];
+        if (newTexture.Width == 0 || newTexture.Height == 0 || newTexture.Data?.FullData is not { Length: > 0 })
+            throw new InvalidDataException("The incoming YTD does not contain usable texture data.");
+        byte[] replacement = SaveTexture(incoming, oldTexture.Name, out TextureFormat format);
+        TextureDictionary verified = LoadYtd(source, replacement).TextureDict;
+        if (verified.Textures?.data_items is not [var savedTexture] ||
+            verified.TextureNameHashes?.data_items is not [var savedHash] || savedHash != oldHash ||
+            savedTexture.Name != oldTexture.Name || savedTexture.Format != format ||
+            savedTexture.Width != newTexture.Width || savedTexture.Height != newTexture.Height ||
+            savedTexture.Data?.FullData is not { Length: > 0 })
+            throw new InvalidDataException("The replacement YTD could not be verified with the original internal texture name.");
+
+        string temp = destination + "." + Guid.NewGuid().ToString("N") + ".blrp-replacing";
+        try
+        {
+            File.WriteAllBytes(temp, replacement);
+            if (!original.AsSpan().SequenceEqual(File.ReadAllBytes(destination)))
+                throw new IOException("The existing texture changed during review. Select it again before replacing.");
+
+            // This operation always retains the original, even if optional backups are disabled for other actions.
+            string backupDir = Path.Combine(catalog.RootPath, ".clothing-locator-backups", "texture-" +
+                $"{DateTime.Now:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");
+            string backup = Path.Combine(backupDir, Path.GetRelativePath(catalog.RootPath, destination));
+            Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+            File.WriteAllBytes(backup, original);
+            File.Move(temp, destination, overwrite: true);
+            return backup;
+        }
+        finally
+        {
+            try { File.Delete(temp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    internal static bool ReplaceTextureSelfTest()
+    {
+        DirectoryInfo fixture = Directory.CreateTempSubdirectory("blrp-replace-one-texture-");
+        string root = fixture.FullName;
+        try
+        {
+            string stream = Path.Combine(root, "clothing_addon_1", "stream");
+            Directory.CreateDirectory(stream);
+            const string collection = "mp_m_freemode_01_mp_m_c_addons_i";
+            string model = Path.Combine(stream, collection + "^jbib_000_u.ydd");
+            string textureA = Path.Combine(stream, collection + "^jbib_diff_000_a_uni.ytd");
+            string textureB = Path.Combine(stream, collection + "^jbib_diff_000_b_uni.ytd");
+            string otherItem = Path.Combine(stream, collection + "^jbib_diff_001_a_uni.ytd");
+            string source = Path.Combine(root, "edited.ytd");
+            string invalid = Path.Combine(root, "invalid.ytd");
+            string blacklist = Path.Combine(root, "access.lua");
+            string otherMetadata = Path.Combine(root, "unrelated.ymt");
+            byte[] unchanged = [0xA1, 0x22, 0x13];
+            foreach (string path in new[] { model, invalid, blacklist, otherMetadata })
+                File.WriteAllBytes(path, unchanged);
+
+            static byte[] MakeYtd(string name, int width, byte intensity)
+            {
+                using var dds = new MemoryStream();
+                var encoder = new BcEncoder(CompressionFormat.Bc1);
+                encoder.OutputOptions.DdsPreferDxt10Header = false;
+                encoder.EncodeToDds(Enumerable.Repeat(intensity, width * 16 * 4).ToArray(), width, 16, PixelFormat.Rgba32).Write(dds);
+                Texture texture = DDSIO.GetTexture(dds.ToArray());
+                texture.Name = name;
+                texture.NameHash = JenkHash.GenHash(name);
+                var dictionary = new TextureDictionary();
+                dictionary.BuildFromTextureList([texture]);
+                return new YtdFile { TextureDict = dictionary }.Save();
+            }
+
+            byte[] originalA = MakeYtd("jbib_diff_000_a_uni", 16, 121);
+            byte[] originalB = MakeYtd("jbib_diff_000_b_uni", 16, 94);
+            byte[] supplied = MakeYtd("different_internal_name", 32, 200);
+            File.WriteAllBytes(textureA, originalA);
+            File.WriteAllBytes(textureB, originalB);
+            File.WriteAllBytes(otherItem, originalA);
+            File.WriteAllBytes(source, supplied);
+            ClothingCatalog catalog = Task.Run(() => ClothingCatalog.LoadAsync(root)).GetAwaiter().GetResult();
+            ClothingEntry item = catalog.Entries.Single();
+            foreach (var (target, incoming) in new[] { (textureB, invalid), (otherItem, source), (textureB, textureB) })
+            {
+                bool rejected = false;
+                try { ReplaceTextureVariant(catalog, item, target, incoming, false); }
+                catch (Exception error) when (error is InvalidOperationException or InvalidDataException) { rejected = true; }
+                if (!rejected || !originalB.SequenceEqual(File.ReadAllBytes(textureB))) return false;
+            }
+            string backup = ReplaceTextureVariant(catalog, item, textureB, source, false);
+            var output = LoadYtd(textureB).TextureDict;
+            return originalB.SequenceEqual(File.ReadAllBytes(backup)) &&
+                originalA.SequenceEqual(File.ReadAllBytes(textureA)) &&
+                originalA.SequenceEqual(File.ReadAllBytes(otherItem)) &&
+                supplied.SequenceEqual(File.ReadAllBytes(source)) &&
+                new[] { model, blacklist, otherMetadata }.All(path => unchanged.SequenceEqual(File.ReadAllBytes(path))) &&
+                output.Textures?.data_items is [var replaced] && replaced.Name == "jbib_diff_000_b_uni" && replaced.Width == 32 &&
+                output.TextureNameHashes?.data_items is [var hash] && hash == JenkHash.GenHash("jbib_diff_000_b_uni");
+        }
+        finally { fixture.Delete(recursive: true); }
+    }
+
     internal static bool SelfTest(string sourceRoot, string fixtureRoot)
     {
         var countXml = new XmlDocument();
@@ -3067,9 +3190,10 @@ internal static class ClothingImporter
         }
     }
 
-    private static YtdFile LoadYtd(string path)
+    private static YtdFile LoadYtd(string path) => LoadYtd(path, File.ReadAllBytes(path));
+
+    private static YtdFile LoadYtd(string path, byte[] data)
     {
-        byte[] data = File.ReadAllBytes(path);
         try
         {
             var file = new YtdFile();

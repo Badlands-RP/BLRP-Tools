@@ -5,11 +5,21 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--workspace-self-test", string preferences, string folder, string mode] &&
+            mode is "select" or "restore")
+        {
+            ApplicationConfiguration.Initialize();
+            ImportDirectories.UseWorkspaceSelfTestSettings(Path.GetFullPath(preferences));
+            return MainForm.WorkspaceSelfTest(folder, choose: mode == "select") ? 0 : 1;
+        }
+
         if (args is ["--layout-self-test"])
         {
             ApplicationConfiguration.Initialize();
             return MainForm.LayoutSelfTest() ? 0 : 1;
-        }        if (args.Length == 2 && args[0] == "--batch-previews")
+        }
+
+        if (args.Length == 2 && args[0] == "--batch-previews")
         {
             ApplicationConfiguration.Initialize();
             Application.Run(new PreviewExportDialog(args[1]) { ShowInTaskbar = true });
@@ -170,6 +180,7 @@ internal static class Program
                 SelectedItemExport.SelfTest() &&
                 OutfitPreviewRequest.SelfTest() &&
                 ClothingImporter.QualitySelfTest(rootPath) &&
+                ClothingImporter.ReplaceTextureSelfTest() &&
                 BlacklistGroupPicker.SelfTest() && ImportDirectories.SelfTest() &&
                 BusinessDirectory.Normalize([" Zebra ", "alpha", "ALPHA"]).SequenceEqual(["alpha", "Zebra"]) &&
                 TextureBlacklistDialog.SelfTest() &&

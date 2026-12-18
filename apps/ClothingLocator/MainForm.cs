@@ -60,6 +60,7 @@ internal sealed class MainForm : Form
     private readonly Dictionary<(Gender Gender, string Component), int> _offsets = new();
     private readonly Button _extractBaseFiles;
     private readonly Button _replaceDrawable;
+    private readonly Button _replaceTexture;
     private readonly Button _deleteDrawable;
     private readonly Button _blacklistDrawable;
     private readonly Button _editYmtSettings;
@@ -103,6 +104,8 @@ internal sealed class MainForm : Form
         _extractBaseFiles.Enabled = false;
         _replaceDrawable = CreateButton("Replace model…", async (_, _) => await ReplaceDrawableAsync(), true);
         _replaceDrawable.Enabled = false;
+        _replaceTexture = CreateButton("Replace one texture...", async (_, _) => await ReplaceTextureAsync(), true);
+        _replaceTexture.Enabled = false;
         _deleteDrawable = CreateButton("Delete item…", async (_, _) => await DeleteDrawableAsync());
         _blacklistDrawable = CreateButton("Set item access…", async (_, _) => await BlacklistDrawableAsync(), true);
         _deleteDrawable.Enabled = _blacklistDrawable.Enabled = false;
@@ -144,7 +147,8 @@ internal sealed class MainForm : Form
         BuildInterface();
         WireEvents();
 
-        _rootPath.Text = Directory.Exists(@"D:\BadlandsRP_EUP") ? @"D:\BadlandsRP_EUP" : string.Empty;
+        _rootPath.Text = ImportDirectories.RememberedWorkspace ??
+            (Directory.Exists(@"D:\BadlandsRP_EUP") ? @"D:\BadlandsRP_EUP" : string.Empty);
         _gender.Items.AddRange(new object[] { Gender.Male, Gender.Female });
         _component.DataSource = ClothingComponents.All.ToList();
         _component.DisplayMember = nameof(ComponentDefinition.Display);
@@ -158,6 +162,10 @@ internal sealed class MainForm : Form
             if (Directory.Exists(_rootPath.Text))
             {
                 await ScanAsync();
+            }
+            else if (ImportDirectories.RememberedWorkspace != null)
+            {
+                SetStatus("The saved EUP folder is unavailable. Reconnect it and scan, or choose another folder.", true);
             }
             await RefreshBusinessesAsync(false);
         };
@@ -377,7 +385,8 @@ internal sealed class MainForm : Form
         layout.Controls.Add(BuildImportAudience(), 0, 0);
         layout.Controls.Add(BuildActionPanel(
             (addModel, "Add a model and textures to a free clothing number."),
-            (addTextures, "Add YTD colours or designs to an existing item without replacing its model."),
+            (addTextures, "Append new texture variants to an existing item."),
+            (_replaceTexture, "Swap one existing variant. Keep its slot, model and access."),
             (_duplicateIntoCategory, "Copy the selected item to a new slot; leave the source in place."),
             (_replaceDrawable, "Swap model and textures; keep its number and access rules."),
             (_blacklistDrawable, "Edit who can wear the selected existing item. Separate from the new-item default above."),
@@ -956,6 +965,7 @@ internal sealed class MainForm : Form
             if (!string.Equals(root, CanonicalRoot(_rootPath.Text), StringComparison.OrdinalIgnoreCase)) return;
             _catalog = await catalogTask;
             _gitHistory = await gitTask;
+            ImportDirectories.RememberWorkspace(root);
             PopulateBusinesses(BuildBlacklistOptions(BusinessDirectory.LoadCached()));
             SetStatus($"READY  /  {_catalog.FileCount:N0} COMPILED YDD FILES INDEXED", false);
         }
@@ -1402,6 +1412,117 @@ internal sealed class MainForm : Form
         {
             SetBusy(false);
         }
+    }
+
+    private async Task ReplaceTextureAsync()
+    {
+        if (!_replaceTexture.Enabled || SelectedResult() is not { } item) return;
+        using IDisposable? operation = BeginOperation();
+        if (operation == null) return;
+        ClothingCatalog catalog = _catalog!;
+        try
+        {
+            IReadOnlyList<string> variants = catalog.FindTextures(item);
+            if (variants.Count == 0)
+            {
+                ShowError("No separate YTD variants are available for this item. Embedded model textures cannot be replaced here.");
+                return;
+            }
+
+            string? oldPath = PickTextureVariant(item, variants);
+            if (oldPath == null) return;
+            using var source = new OpenFileDialog
+            {
+                Title = $"Choose the edited YTD for {Path.GetFileName(oldPath)}",
+                Filter = "Texture dictionaries (*.ytd)|*.ytd",
+                CheckFileExists = true,
+                Multiselect = false,
+                InitialDirectory = Path.GetDirectoryName(oldPath)
+            };
+            if (ImportDirectories.Show(source, this, texture: true) != DialogResult.OK) return;
+            string fileName = Path.GetFileName(oldPath);
+            if (!ConfirmRepoWrite("Replace one texture variant",
+                    DescribeTarget(item) +
+                    $"\n\nExisting variant:\n{oldPath}\n\nEdited YTD:\n{source.FileName}" +
+                    "\n\nThe original filename, texture slot, model, other variants and access rules stay the same. " +
+                    "A recovery copy of the old texture is always kept."))
+                return;
+
+            bool optimize = _optimizeImportedTextures.Checked;
+            SetBusy(true, $"Replacing {fileName}...");
+            string backup = await Task.Run(() => ClothingImporter.ReplaceTextureVariant(catalog, item, oldPath, source.FileName, optimize));
+            try
+            {
+                ClothingModelQuality quality = await Task.Run(() => catalog.InspectQuality(item));
+                RefreshResultQuality(item, quality);
+            }
+            catch (Exception error)
+            {
+                ShowError($"The texture was replaced, but its QC could not refresh. Recovery copy:\n{backup}\n\n{error.Message}");
+                return;
+            }
+
+            SetStatus($"Replaced {fileName}. The clothing number and access are unchanged." + BackupStatus(backup), false);
+            MessageBox.Show(this, $"Replaced {fileName}.\n\nOriginal texture saved to:\n{backup}", "Texture replaced",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception error) { ShowError(error.Message); }
+        finally { SetBusy(false); }
+    }
+
+    private string? PickTextureVariant(ClothingEntry item, IReadOnlyList<string> variants)
+    {
+        using var dialog = new Form
+        {
+            Text = "Choose the exact texture to replace",
+            StartPosition = FormStartPosition.CenterParent,
+            MinimumSize = new Size(640, 340),
+            ClientSize = new Size(755, 406),
+            BackColor = BackgroundTop,
+            ForeColor = TextPrimary,
+            Font = Font,
+            Padding = new Padding(20),
+            ShowInTaskbar = false
+        };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
+        layout.Controls.Add(CreateLabel(DescribeTarget(item), 10, TextPrimary, FontStyle.Bold), 0, 0);
+        layout.Controls.Add(CreateLabel("Select the installed YTD by its filename. Only that file will change.", 10, TextMuted), 0, 1);
+        var choices = new ListBox
+        {
+            Dock = DockStyle.Fill,
+            IntegralHeight = false,
+            HorizontalScrollbar = true,
+            BackColor = InputBackground,
+            ForeColor = TextPrimary,
+            AccessibleName = "Installed texture variant files"
+        };
+        choices.Items.AddRange(variants.Select(path =>
+        {
+            string name = Path.GetFileName(path);
+            int delimiter = name.IndexOf('^');
+            return (object)(delimiter < 0 ? name : $"{name[(delimiter + 1)..]}  [{name[..delimiter]}]");
+        }).ToArray());
+        layout.Controls.Add(choices, 0, 2);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
+        var next = CreateButton("Choose edited YTD...", (_, _) => dialog.DialogResult = DialogResult.OK, true);
+        next.Width = 191;
+        next.Enabled = false;
+        choices.SelectedIndexChanged += (_, _) => next.Enabled = choices.SelectedIndex >= 0;
+        var cancel = CreateButton("Cancel", (_, _) => dialog.DialogResult = DialogResult.Cancel);
+        cancel.Width = 105;
+        actions.Controls.Add(next);
+        actions.Controls.Add(cancel);
+        layout.Controls.Add(actions, 0, 3);
+        dialog.Controls.Add(layout);
+        dialog.AcceptButton = next;
+        dialog.CancelButton = cancel;
+        return dialog.ShowDialog(this) == DialogResult.OK && choices.SelectedIndex >= 0
+            ? variants[choices.SelectedIndex]
+            : null;
     }
 
     private async Task DuplicateIntoCategoryAsync()
@@ -2008,7 +2129,7 @@ internal sealed class MainForm : Form
         _showingQualityResults = false;
         _selectedBaseEntry = null;
         _extractBaseFiles.Enabled = false;
-        _replaceDrawable.Enabled = false;
+        _replaceDrawable.Enabled = _replaceTexture.Enabled = false;
         _deleteDrawable.Enabled = _blacklistDrawable.Enabled = false;
         _editYmtSettings.Enabled = false;
         _copyResultPath.Enabled = false;
@@ -2169,7 +2290,7 @@ internal sealed class MainForm : Form
         _qualityFilters.Visible = false;
         _selectedBaseEntry = entry;
         _extractBaseFiles.Enabled = true;
-        _replaceDrawable.Enabled = false;
+        _replaceDrawable.Enabled = _replaceTexture.Enabled = false;
         _deleteDrawable.Enabled = _blacklistDrawable.Enabled = false;
         _editYmtSettings.Enabled = false;
         _copyResultPath.Enabled = false;
@@ -2212,6 +2333,7 @@ internal sealed class MainForm : Form
         _copyResultPath.Enabled = entry != null && File.Exists(entry.FilePath);
         _openResultPath.Enabled = entry != null && File.Exists(entry.FilePath);
         _replaceDrawable.Enabled = entry is { Component.IsProp: false } && File.Exists(entry.FilePath);
+        _replaceTexture.Enabled = entry is { TextureCount: > 0 } && File.Exists(entry.FilePath);
         _deleteDrawable.Enabled = entry != null;
         _blacklistDrawable.Enabled = entry != null && File.Exists(entry.FilePath);
         _editYmtSettings.Enabled = entry != null && File.Exists(entry.FilePath);
@@ -2611,8 +2733,23 @@ internal sealed class MainForm : Form
         };
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
-            _rootPath.Text = dialog.SelectedPath;
+            AcceptWorkspaceFolder(dialog.SelectedPath);
         }
+    }
+
+    private void AcceptWorkspaceFolder(string path)
+    {
+        string? selected = CanonicalRoot(path);
+        if (selected == null || !Directory.Exists(selected)) return;
+        _rootPath.Text = selected;
+        ImportDirectories.RememberWorkspace(selected);
+    }
+
+    internal static bool WorkspaceSelfTest(string folder, bool choose)
+    {
+        using var form = new MainForm(initialiseWorkspace: false);
+        if (choose) form.AcceptWorkspaceFolder(folder);
+        return string.Equals(CanonicalRoot(form._rootPath.Text), CanonicalRoot(folder), StringComparison.OrdinalIgnoreCase);
     }
 
     private void BrowseYdd(object? sender, EventArgs e)
