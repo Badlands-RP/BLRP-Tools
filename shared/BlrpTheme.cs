@@ -17,7 +17,7 @@ internal static class BlrpTheme
         Apply(form.Controls);
     }
 
-    private static void Apply(Control.ControlCollection controls)
+    public static void Apply(Control.ControlCollection controls)
     {
         foreach (Control control in controls)
         {

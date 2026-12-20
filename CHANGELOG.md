@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.58
+
+- Open Audio Occlusion from the Hub and select a FiveM map folder. Inspect MLO rooms and portals on a floor plan or in the 3D collision view.
+- Place a sound source, adjust room settings and edit portal direction, glass and door flags. The yellow zone is a visual guide. Sound can travel farther in FiveM.
+- Export the selected placement directly to the map. The editor saves an editable mix, verifies the native audio files and updates `fxmanifest.lua`.
+
 ## v1.0.57
 
 - Replace one existing clothing texture from Import & Edit, with an automatic backup. Keeps the model, other variants, clothing number, and access rules unchanged.

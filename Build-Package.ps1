@@ -1,4 +1,4 @@
-param([string]$Version = '1.0.57')
+param([string]$Version = '1.0.58')
 
 $ErrorActionPreference = 'Stop'
 $releaseRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'release'))
@@ -23,6 +23,7 @@ $projects = @(
     @{ Project = 'apps\MappingDeconflicter\YmapDeconflicter.csproj'; Output = 'tools\MappingDeconflicter'; SelfContained = $false },
     @{ Project = 'apps\PropertyMapper\BLRP.PropertyMapper.csproj'; Output = 'tools\PropertyMapper'; SelfContained = $false },
     @{ Project = 'apps\NavMesh\BLRP.NavMesh.csproj'; Output = 'tools\NavMesh'; SelfContained = $false },
+    @{ Project = 'apps\AudioOcclusion\BLRP.AudioOcclusion.csproj'; Output = 'tools\AudioOcclusion'; SelfContained = $false },
     @{ Project = 'apps\LoadingScreenTool\BLRP.LoadingScreenTool.csproj'; Output = 'tools\LoadingScreenTool'; SelfContained = $false }
 )
 
@@ -95,7 +96,7 @@ $sharedRoot = Join-Path $packageRoot 'shared'
 New-Item -ItemType Directory -Path $sharedRoot -Force | Out-Null
 foreach ($name in @('CodeWalker.Core.dll', 'SharpDX.dll', 'SharpDX.Mathematics.dll')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "shared\lib\$name") -Destination $sharedRoot
-    foreach ($tool in @('AssetStudio', 'ClothingLocator', 'LiveryTool', 'PropertyMapper', 'NavMesh')) {
+    foreach ($tool in @('AssetStudio', 'ClothingLocator', 'LiveryTool', 'PropertyMapper', 'NavMesh', 'AudioOcclusion')) {
         $duplicate = Join-Path $packageRoot "tools\$tool\$name"
         if (Test-Path -LiteralPath $duplicate) { Remove-Item -LiteralPath $duplicate -Force }
     }

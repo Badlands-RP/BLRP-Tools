@@ -12,9 +12,12 @@ One Windows launcher and updater for BadlandsRP's internal desktop utilities.
 - **grzyClothTool** — builds, inspects, and previews GTA clothing packs.
 - **BadWalker** — the BadlandsRP CodeWalker fork for GTA maps, archives, models, and metadata.
 - **BLRP NavMesh** — generate pedestrian navigation for custom maps, inspect surfaces and review unresolved collision in a desktop workflow.
+- **BLRP Audio Occlusion** — preview sound on MLO floor plans, edit rooms and portals, and export FiveM audio files directly to a map resource.
 - **Loading Screen Tool** — maintain numbered WebP backgrounds and export them to the active server folder.
 
 The [NavMesh desktop tool](apps/NavMesh/README.md) is available from the Hub. Its pilot outputs still await collision review and FiveM validation.
+
+The [Audio Occlusion guide](apps/AudioOcclusion/README.md) covers map exports, offline checks, and a solo listening test in FiveM.
 
 The Hub launches each utility in its own hosted process, so a crash or long-running job
 in one tool does not take down the others. The native utilities share the Hub's
@@ -37,6 +40,7 @@ apps/
   PropertyMapper/
   PropertyMapPreview/
   NavMesh/
+  AudioOcclusion/
   LoadingScreenTool/
 branding/
 shared/

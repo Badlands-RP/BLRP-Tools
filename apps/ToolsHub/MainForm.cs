@@ -75,6 +75,7 @@ internal sealed class MainForm : Form
             ToolCard("grzy Cloth Tool", "Build, inspect and preview GTA clothing packs.", @"tools\grzyClothTool-outfit\grzyClothTool.exe"),
             ToolCard("BadWalker", "View and edit GTA maps, archives, models and metadata.", @"tools\BadWalker\CodeWalker.exe"),
             ToolCard("NavMesh", "Generate pedestrian navigation for custom maps and inspect bake results.", @"tools\NavMesh\BLRP.NavMesh.dll"),
+            ToolCard("Audio Occlusion", "Map MLO sound paths, inspect collision and tune rooms and portals.", @"tools\AudioOcclusion\BLRP.AudioOcclusion.dll"),
             ToolCard("Loading Screen Tool", "Number and convert backgrounds, then export them to the active server folder.", @"tools\LoadingScreenTool\BLRP.LoadingScreenTool.dll")
         ];
         int columns = 0;
