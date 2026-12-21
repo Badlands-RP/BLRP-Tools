@@ -1438,21 +1438,25 @@ internal sealed class MainForm : Form
                 InitialDirectory = Path.GetDirectoryName(item.FilePath)
             };
             if (ImportDirectories.Show(source, this, texture: true) != DialogResult.OK) return;
-            IReadOnlyList<(string Target, string Source)> pairs;
-            if (source.FileNames.Length == 1)
-            {
-                string? oldPath = PickTextureVariant(item, variants);
-                if (oldPath == null) return;
-                pairs = [(oldPath, source.FileName)];
-            }
-            else pairs = ClothingImporter.MatchTextureVariants(catalog, item, source.FileNames);
-
+            IReadOnlyList<(string? Target, string Source)> mappings = ClothingImporter.SuggestTextureVariants(catalog, item, source.FileNames);
             bool optimize = _optimizeImportedTextures.Checked;
-            SetBusy(true, $"Preparing {pairs.Count} texture replacement(s)...");
-            TextureReplacementPlan plan = await Task.Run(() => ClothingImporter.PrepareTextureReplacements(catalog, item, pairs, optimize));
-            using var review = new TextureReplacementDialog(plan, DescribeTarget(item));
-            if (review.ShowDialog(this) != DialogResult.OK) return;
-            SetBusy(true, $"Applying {pairs.Count} reviewed texture replacement(s)...");
+            TextureReplacementPlan plan;
+            while (true)
+            {
+                using var mapping = new TextureMappingDialog(DescribeTarget(item), variants, mappings);
+                if (mapping.ShowDialog(this) != DialogResult.OK) return;
+                var pairs = mapping.Mappings;
+                mappings = pairs.Select(pair => ((string?)pair.Target, pair.Source)).ToArray();
+                SetBusy(true, $"Preparing {pairs.Count} texture replacement(s)...");
+                plan = await Task.Run(() => ClothingImporter.PrepareTextureReplacements(catalog, item, pairs, optimize));
+                using var review = new TextureReplacementDialog(plan, DescribeTarget(item));
+                DialogResult choice = review.ShowDialog(this);
+                if (choice == DialogResult.Retry) continue;
+                if (choice != DialogResult.OK) return;
+                break;
+            }
+            int count = plan.Textures.Count;
+            SetBusy(true, $"Applying {count} reviewed texture replacement(s)...");
             string backup = await Task.Run(() => ClothingImporter.ApplyTextureReplacements(catalog, plan));
             try
             {
@@ -1465,67 +1469,12 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            SetStatus($"Replaced {pairs.Count} texture variant(s)." + BackupStatus(backup), false);
-            MessageBox.Show(this, $"Replaced {pairs.Count} texture variant(s).\n\nOriginal textures saved to:\n{backup}", "Textures replaced",
+            SetStatus($"Replaced {count} texture variant(s)." + BackupStatus(backup), false);
+            MessageBox.Show(this, $"Replaced {count} texture variant(s).\n\nOriginal textures saved to:\n{backup}", "Textures replaced",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception error) { ShowError(error.Message); }
         finally { SetBusy(false); }
-    }
-
-    private string? PickTextureVariant(ClothingEntry item, IReadOnlyList<string> variants)
-    {
-        using var dialog = new Form
-        {
-            Text = "Choose the exact texture to replace",
-            StartPosition = FormStartPosition.CenterParent,
-            MinimumSize = new Size(640, 340),
-            ClientSize = new Size(755, 406),
-            BackColor = BackgroundTop,
-            ForeColor = TextPrimary,
-            Font = Font,
-            Padding = new Padding(20),
-            ShowInTaskbar = false
-        };
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
-        layout.Controls.Add(CreateLabel(DescribeTarget(item), 10, TextPrimary, FontStyle.Bold), 0, 0);
-        layout.Controls.Add(CreateLabel("Select the installed YTD by its filename. Only that file will change.", 10, TextMuted), 0, 1);
-        var choices = new ListBox
-        {
-            Dock = DockStyle.Fill,
-            IntegralHeight = false,
-            HorizontalScrollbar = true,
-            BackColor = InputBackground,
-            ForeColor = TextPrimary,
-            AccessibleName = "Installed texture variant files"
-        };
-        choices.Items.AddRange(variants.Select(path =>
-        {
-            string name = Path.GetFileName(path);
-            int delimiter = name.IndexOf('^');
-            return (object)(delimiter < 0 ? name : $"{name[(delimiter + 1)..]}  [{name[..delimiter]}]");
-        }).ToArray());
-        layout.Controls.Add(choices, 0, 2);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-        var next = CreateButton("Review replacement...", (_, _) => dialog.DialogResult = DialogResult.OK, true);
-        next.Width = 191;
-        next.Enabled = false;
-        choices.SelectedIndexChanged += (_, _) => next.Enabled = choices.SelectedIndex >= 0;
-        var cancel = CreateButton("Cancel", (_, _) => dialog.DialogResult = DialogResult.Cancel);
-        cancel.Width = 105;
-        actions.Controls.Add(next);
-        actions.Controls.Add(cancel);
-        layout.Controls.Add(actions, 0, 3);
-        dialog.Controls.Add(layout);
-        dialog.AcceptButton = next;
-        dialog.CancelButton = cancel;
-        return dialog.ShowDialog(this) == DialogResult.OK && choices.SelectedIndex >= 0
-            ? variants[choices.SelectedIndex]
-            : null;
     }
 
     private async Task DuplicateIntoCategoryAsync()

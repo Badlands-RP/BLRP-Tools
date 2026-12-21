@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.60
+
+- Clothing Utility 1.10.9 lets you override automatic texture mappings before applying a bulk replacement. Return from the before/after review to remap and regenerate previews.
+
 ## v1.0.59
 
 - Clothing Utility 1.10.8 adds bulk texture replacement for custom clothing with front/back comparisons and automatic recovery copies.

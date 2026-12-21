@@ -2,6 +2,10 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.9
+
+- Edit automatic texture variant mappings using dropdowns, assign unmatched filenames manually, and swap targets. Return from the preview to edit mappings and regenerate comparisons.
+
 ## 1.10.8
 
 - Replace existing YTD variants in bulk from Import & Edit. Match variant letters across drawable numbers, compare front and back previews, and apply the reviewed batch with retained backups.

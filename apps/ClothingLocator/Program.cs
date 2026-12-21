@@ -16,7 +16,7 @@ internal static class Program
         if (args is ["--layout-self-test"])
         {
             ApplicationConfiguration.Initialize();
-            return MainForm.LayoutSelfTest() ? 0 : 1;
+            return MainForm.LayoutSelfTest() && TextureMappingDialog.SelfTest() ? 0 : 1;
         }
 
         if (args.Length == 2 && args[0] == "--batch-previews")

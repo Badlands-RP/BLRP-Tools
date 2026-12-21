@@ -7,6 +7,7 @@ internal sealed class TextureReplacementDialog : Form
     private readonly Label _mapping = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
     private readonly Label _status = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Button _apply = new() { Text = "Apply replacements", AutoSize = true, Enabled = false };
+    private readonly Button _editMappings = new() { Text = "Edit mappings...", AutoSize = true, DialogResult = DialogResult.Retry, Enabled = false };
     private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
     private readonly PictureBox[] _pictures = Enumerable.Range(0, 4).Select(_ => new PictureBox
     {
@@ -75,7 +76,7 @@ internal sealed class TextureReplacementDialog : Form
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         footer.Controls.Add(_status, 0, 0);
         var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Dock = DockStyle.Fill };
-        actions.Controls.AddRange([_cancel, _apply]);
+        actions.Controls.AddRange([_cancel, _apply, _editMappings]);
         footer.Controls.Add(actions, 1, 0);
         layout.Controls.Add(footer, 0, 3);
         layout.SetColumnSpan(footer, 2);
@@ -133,7 +134,7 @@ internal sealed class TextureReplacementDialog : Form
         _status.Text = failed == 0
             ? "Previews ready. Review each variant, then apply the batch."
             : $"{failed} preview(s) failed. Select the affected variants for details.";
-        _apply.Enabled = true;
+        _apply.Enabled = _editMappings.Enabled = true;
     }
 
     private static Bitmap[] RenderPair(byte[] model, TextureReplacement texture)

@@ -10,8 +10,8 @@ Find, inspect, and manage streamed clothing without guessing which workspace is 
 ### Replace existing textures in bulk
 
 1. Find the custom clothing item and select it in the results.
-2. Open **Import & Edit → Replace textures...** and multi-select the edited YTDs. Files with standard names such as `task_diff_001_a_uni.ytd` through `task_diff_001_m_uni.ytd` match the selected item's existing variant letters, even if the drawable number differs. A single file can be assigned manually to any existing variant.
-3. Browse the mapped variants and their front/back comparisons. The previews use the prepared YTDs, including any incoming optimisation. Unmatched or duplicate variant letters prevent the batch from proceeding.
+2. Open **Import & Edit → Replace textures...** and multi-select the edited YTDs. Files with standard names such as `task_diff_001_a_uni.ytd` through `task_diff_001_m_uni.ytd` match the selected item's existing variant letters, even if the drawable number differs. The mapping table lets you override any proposed target or assign a file with a nonstandard name.
+3. Browse the mapped variants and their front/back comparisons. The previews use the prepared YTDs, including any incoming optimisation. Choose a unique existing target for every file before review. Use **Edit mappings...** from the preview to correct a mapping and regenerate the comparison.
 4. Apply the reviewed batch. The original YTDs are backed up in `.clothing-locator-backups`, and the existing model, filenames, internal texture names, slot numbers and access rules are preserved.
 
 Group clothing bundles also provide **Reimport bundle...** for a previously exported ZIP or folder manifest. This overwrites the listed repository assets, including models and textures, from their corresponding edited files.

@@ -1022,38 +1022,24 @@ internal static class ClothingImporter
         }
     }
 
-    public static IReadOnlyList<(string Target, string Source)> MatchTextureVariants(ClothingCatalog catalog,
+    public static IReadOnlyList<(string? Target, string Source)> SuggestTextureVariants(ClothingCatalog catalog,
         ClothingEntry item, IReadOnlyList<string> sources)
     {
-        // Imported clothing often uses a different drawable number (e.g. task_diff_001_a_uni).
-        // Match the component and letter, never the ordering of the selected files.
-        var pattern = new Regex(@"^(?:(?<collection>[^\^]+)\^)?" + Regex.Escape(item.Component.Code) +
-            @"_diff_(?<drawable>\d+)_(?<variant>[a-z])(?:_[a-z]+)?\.ytd$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        Match Parse(string path) => pattern.Match(Path.GetFileName(path));
-        var installed = catalog.FindTextures(item).Select(path => (Path: path, Match: Parse(path))).ToArray();
-        var matches = new List<(string Target, string Source)>();
-        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string? sourceDrawable = null;
-        foreach (string source in sources)
+        // Match the component and letter independently of the source drawable number.
+        // Ambiguous and nonstandard names stay unassigned for manual mapping.
+        var pattern = new Regex(@"^(?:[^\^]+\^)?" + Regex.Escape(item.Component.Code) +
+            @"_diff_\d+_(?<variant>[a-z])(?:_[a-z]+)?\.ytd$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        string Variant(string path) => pattern.Match(Path.GetFileName(path)).Groups["variant"].Value;
+        var installed = catalog.FindTextures(item).ToLookup(Variant, StringComparer.OrdinalIgnoreCase);
+        var suggestions = new List<(string? Target, string Source)>();
+        foreach (string source in sources.Order(StringComparer.OrdinalIgnoreCase))
         {
-            Match match = Parse(source);
-            if (!match.Success)
-                throw new InvalidDataException($"{Path.GetFileName(source)} must have a {item.Component.Code}_diff_###_a-style filename (variant a-z). For an arbitrary filename, replace it individually.");
-            string drawable = match.Groups["collection"].Value + "^" + match.Groups["drawable"].Value;
-            sourceDrawable ??= drawable;
-            if (!drawable.Equals(sourceDrawable, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Select edited textures from one source drawable at a time.");
-            string variant = match.Groups["variant"].Value;
-            string[] candidates = installed.Where(target => target.Match.Success &&
-                target.Match.Groups["variant"].Value.Equals(variant, StringComparison.OrdinalIgnoreCase))
-                .Select(target => target.Path).ToArray();
-            if (candidates.Length != 1)
-                throw new InvalidDataException($"Variant {variant.ToUpperInvariant()} from {Path.GetFileName(source)} has {candidates.Length} matching installed textures. Choose an unambiguous existing variant or replace it individually.");
-            if (!targets.Add(candidates[0]))
-                throw new InvalidDataException($"More than one incoming file matches variant {variant.ToUpperInvariant()}.");
-            matches.Add((candidates[0], source));
+            string variant = Variant(source);
+            string[] candidates = installed[variant].ToArray();
+            string? target = variant.Length > 0 && candidates.Length == 1 ? candidates[0] : null;
+            suggestions.Add((target, source));
         }
-        return matches.OrderBy(pair => pair.Target, StringComparer.OrdinalIgnoreCase).ToArray();
+        return suggestions;
     }
 
     public static TextureReplacementPlan PrepareTextureReplacements(ClothingCatalog catalog, ClothingEntry item,
@@ -1234,14 +1220,13 @@ internal static class ClothingImporter
             File.WriteAllBytes(incomingA, supplied);
             File.WriteAllBytes(incomingB, MakeYtd("replacement_b", 48, 175));
             byte[] beforeB = File.ReadAllBytes(textureB);
-            foreach (string[] badSources in new[] { new[] { incomingA, missing }, new[] { incomingA, incomingA },
-                         new[] { incomingA, "jbib_diff_043_b_uni.ytd" }, new[] { incomingA, "task_diff_042_b_uni.ytd" } })
-            {
-                try { MatchTextureVariants(catalog, item, badSources); return false; }
-                catch (InvalidDataException) { }
-            }
-            var pairs = MatchTextureVariants(catalog, item, [incomingB, incomingA]);
-            if (pairs.Count != 2 || pairs[0] != (textureA, incomingA) || pairs[1] != (textureB, incomingB)) return false;
+            var suggestions = SuggestTextureVariants(catalog, item, [incomingB, incomingA, missing, "task_diff_042_b_uni.ytd"]);
+            if (suggestions.Count != 4 || suggestions[0] != (textureA, incomingA) || suggestions[1] != (textureB, incomingB) ||
+                suggestions[2] != (null, missing) || suggestions[3].Target != null) return false;
+            // A user may swap the proposed targets, but the same target may only be used once.
+            try { PrepareTextureReplacements(catalog, item, [(textureA, incomingA), (textureA, incomingB)], false); return false; }
+            catch (InvalidDataException) { }
+            (string Target, string Source)[] pairs = [(textureB, incomingA), (textureA, incomingB)];
             try { PrepareTextureReplacements(catalog, item, [(textureA, incomingA), (textureB, invalid)], false); return false; }
             catch (InvalidDataException) { }
             if (!originalA.SequenceEqual(File.ReadAllBytes(textureA)) || !beforeB.SequenceEqual(File.ReadAllBytes(textureB))) return false;
@@ -1257,7 +1242,8 @@ internal static class ClothingImporter
                 texture.Replacement.SequenceEqual(File.ReadAllBytes(texture.TargetPath))) &&
                 LoadYtd(textureA).TextureDict.Textures.data_items[0].Name == "jbib_diff_000_a_uni" &&
                 LoadYtd(textureB).TextureDict.Textures.data_items[0].Name == "jbib_diff_000_b_uni" &&
-                LoadYtd(textureB).TextureDict.Textures.data_items[0].Width == 48 &&
+                LoadYtd(textureA).TextureDict.Textures.data_items[0].Width == 48 &&
+                LoadYtd(textureB).TextureDict.Textures.data_items[0].Width == 32 &&
                 originalA.SequenceEqual(File.ReadAllBytes(otherItem)) &&
                 new[] { model, blacklist, otherMetadata }.All(path => unchanged.SequenceEqual(File.ReadAllBytes(path)));
         }
