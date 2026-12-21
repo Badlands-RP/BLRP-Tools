@@ -175,7 +175,7 @@ internal static class Program
         {
             string? rootPath = args.FirstOrDefault(arg => !arg.Equals("--self-test", StringComparison.OrdinalIgnoreCase));
             return ClothingCatalog.SelfTest(rootPath) &&
-                ClothingBlacklist.SelfTest() &&
+                ClothingBlacklist.SelfTest() && ClothingBlacklist.AccessReviewSelfTest() &&
                 BlacklistBundle.SelfTest() &&
                 SelectedItemExport.SelfTest() &&
                 OutfitPreviewRequest.SelfTest() &&

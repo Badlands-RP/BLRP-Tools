@@ -2,6 +2,11 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.11
+
+- Review and edit current access for individual clothing or prop texture variants in Set item access, with a rotatable preview, multiple-group selections and explicit public access.
+- Search the access-group dropdown in Group clothing bundles. The clothing-row filter remains available separately.
+
 ## 1.10.10
 
 - Rotate, pan and zoom the four replacement preview views together. The camera is retained while browsing variants, with a reset-view control.

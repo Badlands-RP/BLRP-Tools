@@ -114,34 +114,9 @@ internal static class ClothingPreviewExporter
                     ?? throw new InvalidDataException("Could not read clothing YMT: " + ymtPath);
                 metadata.Add(ymtPath, ped);
             }
-            string prefix = Path.GetFileName(entry.FilePath).Split('^')[0];
-            string folder = Path.GetDirectoryName(entry.FilePath)!;
-            var textures = new List<ClothingPreviewTexture>();
-            if (entry.Component.IsProp)
-            {
-                MCPedPropMetaData prop = ped.VariationInfo?.PropInfo?.PropMetaData?.FirstOrDefault(item =>
-                    item.Data.anchorId == entry.Component.Slot && item.Data.propId == entry.RelativeIndex)
-                    ?? throw new InvalidDataException("Missing prop metadata: " + entry.FilePath);
-                for (int index = 0; index < (prop.TexData?.Length ?? 0); index++)
-                {
-                    string name = $"{entry.Component.Code}_diff_{entry.RelativeIndex:000}_{(char)('a' + index)}";
-                    string path = Path.Combine(folder, prefix + "^" + name + ".ytd");
-                    textures.Add(new ClothingPreviewTexture(index, name, () => File.ReadAllBytes(path)));
-                }
-            }
-            else
-            {
-                MCPVDrawblData drawable = ped.VariationInfo?.GetComponentData(entry.Component.Slot)?.DrawblData3?
-                    .ElementAtOrDefault(entry.RelativeIndex) ?? throw new InvalidDataException("Missing drawable metadata: " + entry.FilePath);
-                drawable.ComponentType = entry.Component.Slot;
-                drawable.DrawableIndex = entry.RelativeIndex;
-                for (int index = 0; index < (drawable.TexData?.Length ?? 0); index++)
-                {
-                    string name = drawable.GetTextureName(index);
-                    string path = Path.Combine(folder, prefix + "^" + name + ".ytd");
-                    textures.Add(new ClothingPreviewTexture(index, name, () => File.ReadAllBytes(path)));
-                }
-            }
+            ClothingPreviewTexture[] textures = ClothingImporter.GetRegisteredTextures(ped, entry)
+                .Select(texture => new ClothingPreviewTexture(texture.Index, Path.GetFileNameWithoutExtension(texture.Path).Split('^')[^1],
+                    () => File.ReadAllBytes(texture.Path))).ToArray();
             yield return new ClothingPreviewSource(entry.Gender, entry.Component,
                 catalog.GetGlobalIndex(entry, offsets[(entry.Gender, entry.Component.Code)]), collection,
                 entry.RelativeIndex, "Custom", () => File.ReadAllBytes(entry.FilePath), textures,

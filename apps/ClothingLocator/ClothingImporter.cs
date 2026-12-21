@@ -42,6 +42,7 @@ internal sealed record ClothingImportPlan(
 internal sealed record TextureReplacement(string SourcePath, string TargetPath, byte[] Original, byte[] Replacement);
 internal sealed record TextureReplacementPlan(ClothingEntry Item, byte[] Model, IReadOnlyList<TextureReplacement> Textures);
 
+internal sealed record RegisteredClothingTexture(int Index, string Path);
 internal sealed record ClothingTextureImportResult(string TexturePath, int TextureCount, string Compression);
 internal sealed class ClothingTextureBatchException(
     IReadOnlyList<ClothingTextureImportResult> completed, string failedPath, int total, Exception inner)
@@ -783,6 +784,31 @@ internal static class ClothingImporter
             ],
             _ => ["none"]
         };
+
+    public static IReadOnlyList<RegisteredClothingTexture> GetRegisteredTextures(string rootPath, ClothingEntry entry) =>
+        GetRegisteredTextures(LoadPedFile(GetYmtPath(rootPath, entry)), entry);
+
+    internal static IReadOnlyList<RegisteredClothingTexture> GetRegisteredTextures(PedFile ped, ClothingEntry entry)
+    {
+        string prefix = Path.GetFileName(entry.FilePath).Split('^')[0];
+        string directory = Path.GetDirectoryName(entry.FilePath)!;
+        RegisteredClothingTexture Variant(int index, string name) =>
+            new(index, Path.Combine(directory, prefix + "^" + name + ".ytd"));
+        if (entry.Component.IsProp)
+        {
+            MCPedPropMetaData prop = ped.VariationInfo?.PropInfo?.PropMetaData?.FirstOrDefault(item =>
+                item.Data.anchorId == entry.Component.Slot && item.Data.propId == entry.RelativeIndex)
+                ?? throw new InvalidDataException("The selected prop has no matching YMT entry.");
+            return Enumerable.Range(0, prop.TexData?.Length ?? 0).Select(index =>
+                Variant(index, $"{entry.Component.Code}_diff_{entry.RelativeIndex:000}_{(char)('a' + index)}")).ToArray();
+        }
+        MCPVDrawblData drawable = GetDrawables(ped, entry.Component.Slot)?.ElementAtOrDefault(entry.RelativeIndex)
+            ?? throw new InvalidDataException("The selected component has no matching YMT drawable entry.");
+        drawable.ComponentType = entry.Component.Slot;
+        drawable.DrawableIndex = entry.RelativeIndex;
+        return Enumerable.Range(0, drawable.TexData?.Length ?? 0)
+            .Select(index => Variant(index, drawable.GetTextureName(index))).ToArray();
+    }
 
     public static YmtSettings GetYmtSettings(string rootPath, ClothingEntry target)
     {

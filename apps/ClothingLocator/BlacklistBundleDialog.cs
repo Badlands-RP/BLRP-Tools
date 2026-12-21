@@ -13,7 +13,10 @@ internal sealed class BlacklistBundleDialog : Form
     private readonly string _rootPath;
     private readonly ClothingCatalog _catalog;
     private readonly ComboBox _group = new();
+    private readonly TextBox _groupSearch = new();
     private readonly TextBox _search = new();
+    private readonly IReadOnlyList<string> _allGroups;
+    private bool _updatingGroups;
     private readonly DataGridView _grid = new();
     private readonly Label _summary = new();
     private readonly Button _previewSelected;
@@ -30,6 +33,7 @@ internal sealed class BlacklistBundleDialog : Form
     {
         _rootPath = Path.GetFullPath(rootPath);
         _catalog = catalog;
+        _allGroups = BusinessDirectory.Normalize(groups);
         Text = "Group clothing bundles";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterParent;
@@ -47,13 +51,10 @@ internal sealed class BlacklistBundleDialog : Form
         BuildInterface();
         ConfigureGrid();
 
-        _group.Items.AddRange(BusinessDirectory.Normalize(groups).Cast<object>().ToArray());
-        int selectedIndex = selectedGroup == null ? -1 : _group.FindStringExact(selectedGroup);
-        _group.SelectedIndex = selectedIndex >= 0 ? selectedIndex : (_group.Items.Count > 0 ? 0 : -1);
-        _group.SelectedIndexChanged += (_, _) => RefreshItems();
+        _group.SelectedIndexChanged += (_, _) => { if (!_updatingGroups) RefreshItems(); };
+        FilterGroups(selectedGroup);
         _grid.SelectionChanged += (_, _) => UpdateSelectionActions();
         _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) PreviewSelected(); };
-        RefreshItems();
     }
 
     public bool Imported { get; private set; }
@@ -80,35 +81,47 @@ internal sealed class BlacklistBundleDialog : Form
         {
             Dock = DockStyle.Fill,
             BackColor = Color.Transparent,
-            ColumnCount = 1,
+            ColumnCount = 2,
             RowCount = 2
         };
+        picker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+        picker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
         picker.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
         picker.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         picker.Controls.Add(CreateLabel("Access group (combined groups match any member)", 8F, AccentLight, FontStyle.Bold), 0, 0);
+        picker.Controls.Add(CreateLabel("Search access groups", 8F, AccentLight, FontStyle.Bold), 1, 0);
         _group.Dock = DockStyle.Fill;
         _group.DropDownStyle = ComboBoxStyle.DropDownList;
         _group.FlatStyle = FlatStyle.Flat;
         _group.BackColor = InputBackground;
         _group.ForeColor = Color.White;
-        var searchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
-        _search.PlaceholderText = "Filter displayed rows...";
-        _search.AccessibleName = "Search blacklisted clothing";
-        _search.Dock = DockStyle.Fill;
-        _search.BackColor = InputBackground;
-        _search.ForeColor = Color.White;
-        _search.TextChanged += (_, _) => ApplySearch();
-        searchRow.Controls.Add(_group, 0, 0);
-        searchRow.Controls.Add(_search, 1, 0);
-        picker.Controls.Add(searchRow, 0, 1);
+        _groupSearch.PlaceholderText = "Search access groups...";
+        _groupSearch.AccessibleName = "Search access group dropdown";
+        _groupSearch.Dock = DockStyle.Fill;
+        _groupSearch.BackColor = InputBackground;
+        _groupSearch.ForeColor = Color.White;
+        _groupSearch.TextChanged += (_, _) => FilterGroups(_group.SelectedItem as string);
+        picker.Controls.Add(_group, 0, 1);
+        picker.Controls.Add(_groupSearch, 1, 1);
         page.Controls.Add(picker, 0, 1);
 
         _summary.Dock = DockStyle.Fill;
         _summary.ForeColor = TextMuted;
         _summary.TextAlign = ContentAlignment.MiddleLeft;
-        page.Controls.Add(_summary, 0, 2);
+        var resultsHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
+        resultsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
+        resultsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
+        resultsHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
+        _search.PlaceholderText = "Filter clothing rows...";
+        _search.AccessibleName = "Filter displayed clothing rows";
+        _search.Dock = DockStyle.Fill;
+        _search.BackColor = InputBackground;
+        _search.ForeColor = Color.White;
+        _search.TextChanged += (_, _) => ApplySearch();
+        resultsHeader.Controls.Add(_summary, 0, 0);
+        resultsHeader.Controls.Add(CreateLabel("Filter clothing rows", 8F, AccentLight, FontStyle.Bold), 1, 0);
+        resultsHeader.Controls.Add(_search, 2, 0);
+        page.Controls.Add(resultsHeader, 0, 2);
 
         _grid.Dock = DockStyle.Fill;
         page.Controls.Add(_grid, 0, 3);
@@ -172,6 +185,40 @@ internal sealed class BlacklistBundleDialog : Form
         _grid.Columns[3].Width = 360;
         _grid.Columns[4].Width = 64;
         _grid.Columns[5].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+    }
+
+    private void FilterGroups(string? selected)
+    {
+        string[] matches = BlacklistGroupPicker.Filter(_allGroups, _groupSearch.Text, null);
+        _updatingGroups = true;
+        _group.BeginUpdate();
+        try
+        {
+            _group.Items.Clear();
+            _group.Items.AddRange(matches.Cast<object>().ToArray());
+            int index = selected == null ? -1 : _group.FindStringExact(selected);
+            _group.SelectedIndex = index >= 0 ? index : matches.Length > 0 ? 0 : -1;
+        }
+        finally
+        {
+            _group.EndUpdate();
+            _updatingGroups = false;
+        }
+        RefreshItems();
+    }
+
+    internal static bool SearchSelfTest(string root, ClothingCatalog catalog)
+    {
+        using var dialog = new BlacklistBundleDialog(root, catalog, ["LEO", "LSFD", "item:clth_chain_lsf", "Angels of Death"], "LEO");
+        dialog._groupSearch.Text = "lsf";
+        if (!dialog._group.Items.Cast<string>().SequenceEqual(["item:clth_chain_lsf", "LSFD"])) return false;
+        dialog._group.SelectedItem = "LSFD";
+        dialog._search.Text = "nothing";
+        if (dialog._group.Items.Count != 2 || (string?)dialog._group.SelectedItem != "LSFD") return false;
+        dialog._groupSearch.Text = "no such group";
+        if (dialog._group.Items.Count != 0 || dialog._group.SelectedIndex != -1 || dialog._result.Items.Count != 0) return false;
+        dialog._groupSearch.Clear();
+        return dialog._group.Items.Count == 4;
     }
 
     private void RefreshItems()
@@ -385,6 +432,7 @@ internal sealed class BlacklistBundleDialog : Form
     {
         UseWaitCursor = busy;
         _search.Enabled = !busy;
+        _groupSearch.Enabled = !busy;
         _group.Enabled = !busy;
         _grid.Enabled = !busy;
         _previewSelected.Enabled = !busy && _grid.SelectedRows.Count == 1;

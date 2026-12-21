@@ -390,7 +390,7 @@ internal sealed class MainForm : Form
             (_replaceTexture, "Replace one or many existing variants, with before/after previews."),
             (_duplicateIntoCategory, "Copy the selected item to a new slot; leave the source in place."),
             (_replaceDrawable, "Swap model and textures; keep its number and access rules."),
-            (_blacklistDrawable, "Edit who can wear the selected existing item. Separate from the new-item default above."),
+            (_blacklistDrawable, "Review and set access for the whole item or individual textures."),
             (_editYmtSettings, "Edit game metadata such as rendering, audio, heels or hat hair scaling."),
             (_deleteDrawable, "Remove streamed files and free the slot. Existing access rules stay."),
             (_optimizeImportedTextures, "Resize incoming textures. Embedded ones are flagged, not changed."),
@@ -1148,6 +1148,9 @@ internal sealed class MainForm : Form
             .Concat(CommonBlacklistGroups)
             .Concat(ClothingBlacklist.GetRestrictionNames(_rootPath.Text.Trim())));
 
+    private IReadOnlyList<string> AvailableAccessGroups() => BusinessDirectory.Normalize(
+        _businessOptions.Concat(_business.Items.Cast<string>().Skip(1)));
+
     private void CombineBlacklistGroups()
     {
         string? combined = BlacklistGroupPicker.Pick(
@@ -1170,7 +1173,7 @@ internal sealed class MainForm : Form
             using var dialog = new BlacklistBundleDialog(
                 _catalog!.RootPath,
                 _catalog,
-                _business.Items.Cast<string>().Skip(1),
+                AvailableAccessGroups(),
                 SelectedBusiness);
             dialog.ShowDialog(this);
             if (!dialog.Imported) return;
@@ -1347,7 +1350,7 @@ internal sealed class MainForm : Form
             using var assignmentsDialog = new TextureBlacklistDialog(
                 textureDialog.FileNames,
                 target.TextureCount,
-                _business.Items.Cast<string>().Skip(1).ToArray(),
+                AvailableAccessGroups(),
                 drawableRestriction,
                 _optimizeImportedTextures.Checked);
             if (assignmentsDialog.ShowDialog(this) != DialogResult.OK)
@@ -1678,16 +1681,27 @@ internal sealed class MainForm : Form
         if (_catalog == null || SelectedResult() is not { } target || !File.Exists(target.FilePath) || _progress.Active) return;
         string root = _catalog.RootPath;
         int number = _catalog.GetGlobalIndex(target, target.Component.DefaultOffset(target.Gender));
-        string? business = BlacklistGroupPicker.Pick(this, _businessOptions, SelectedBusiness,
-            $"Blacklist {target.Gender} {target.Component.Label} #{number}");
-        if (business == null) return;
-        if (!ConfirmRepoWrite("Restrict item access", DescribeTarget(target) +
-                $"\n\nRestrict the item and all its textures to: {business}. This changes repository access rules, not the model or texture files.")) return;
-        SetBusy(true, $"Updating access rules for clothing #{number}…");
         try
         {
-            await Task.Run(() => ClothingBlacklist.AddDrawable(root, target.Gender, target.Component, number, business));
-            SetStatus($"BLACKLISTED #{number} / {business}", false);
+            SetBusy(true, $"Reading access rules for clothing #{number}...");
+            var (snapshot, textures) = await Task.Run(() => (
+                ClothingBlacklist.ReadItemAccess(root, target.Gender, target.Component, number),
+                ClothingImporter.GetRegisteredTextures(root, target)));
+            using var dialog = new ItemAccessDialog(target, snapshot, textures, AvailableAccessGroups(), DescribeTarget(target));
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            string whole = dialog.WholeRule != snapshot.WholeRule
+                ? $"\nWhole-item access: {dialog.WholeRule?.Display ?? "Individual texture access"}" : string.Empty;
+            if (!ConfirmRepoWrite("Save clothing access rules", DescribeTarget(target) +
+                $"\n\nUpdate {dialog.ChangedTextureCount} individual texture rule(s)." + whole +
+                $"\n\nBlacklist file:\n{snapshot.Path}")) return;
+            SetBusy(true, $"Updating access rules for clothing #{number}...");
+            bool saved = await Task.Run(() =>
+            {
+                if (!textures.SequenceEqual(ClothingImporter.GetRegisteredTextures(root, target)))
+                    throw new IOException("The registered textures changed during review. Reopen Set item access.");
+                return ClothingBlacklist.SaveItemAccess(root, snapshot, dialog.WholeRule, dialog.TextureRules);
+            });
+            SetStatus(saved ? $"Access rules saved for #{number} / {dialog.ChangedTextureCount} texture rule(s) changed" : "Access rules are already current.", false);
         }
         catch (Exception exception)
         {
@@ -2989,8 +3003,9 @@ internal sealed class MainForm : Form
             lines.AddRange(assignments.Skip(results.Count).Select(item => Path.GetFileName(item.TexturePath)));
         }
         if (errors.Any(error => error != null))
-            lines.Add("\nThese variants are already on disk. Fix their access rules before publishing; do not import them again.");
+            lines.Add("\nThese variants are already on disk. Use Set item access to fix their access rules before publishing.");
 
+        lines.Add("\nTo review or change individual texture access later, select this item and open Import & Edit → Set item access.");
         MessageBox.Show(
             this,
             string.Join(Environment.NewLine, lines),

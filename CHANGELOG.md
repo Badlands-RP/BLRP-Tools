@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.62
+
+- Clothing Utility 1.10.11 adds per-texture access review and editing from Set item access, with an interactive model preview.
+- Search groups in the Group clothing bundles dropdown independently of the clothing-row filter.
+
 ## v1.0.61
 
 - Clothing Utility 1.10.10 adds synchronized rotation, pan, and zoom to texture replacement comparisons and improves restored-window layout.

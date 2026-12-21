@@ -10,8 +10,8 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>BLRP.ClothingUtility</AssemblyName>
     <RootNamespace>BLRP.ClothingLocator</RootNamespace>
-    <Version>1.10.10</Version>
-    <InformationalVersion>1.10.10</InformationalVersion>
+    <Version>1.10.11</Version>
+    <InformationalVersion>1.10.11</InformationalVersion>
     <Company>BadlandsRP</Company>
     <Product>BLRP Clothing Utility</Product>
     <Description>BadlandsRP clothing collection utility.</Description>

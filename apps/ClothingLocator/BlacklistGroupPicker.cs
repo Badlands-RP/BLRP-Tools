@@ -2,7 +2,7 @@ namespace BLRP.ClothingLocator;
 
 internal static class BlacklistGroupPicker
 {
-    public static string? Pick(IWin32Window owner, IEnumerable<string> restrictions, string? current, string? itemTitle = null)
+    public static string? Pick(IWin32Window owner, IEnumerable<string> restrictions, string? current, string? itemTitle = null, string? prompt = null)
     {
         string[] options = restrictions
             .Append(current ?? string.Empty)
@@ -69,7 +69,7 @@ internal static class BlacklistGroupPicker
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.Controls.Add(new Label
         {
-            Text = (itemTitle == null ? "Choose two or more groups. This only sets an access choice." : "Choose who can wear the whole model. This writes a local access rule.") +
+            Text = (prompt ?? (itemTitle == null ? "Choose two or more groups. This only sets an access choice." : "Choose who can wear the whole model. This writes a local access rule.")) +
                 "\nMembership in any selected group is enough.",
             Dock = DockStyle.Fill,
             ForeColor = Color.FromArgb(135, 206, 235),
@@ -79,7 +79,7 @@ internal static class BlacklistGroupPicker
         layout.Controls.Add(list, 0, 2);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-        var combine = CreateButton(itemTitle == null ? "Use groups" : "Save access rule", Color.FromArgb(100, 149, 237));
+        var combine = CreateButton(itemTitle == null || prompt != null ? "Use groups" : "Save access rule", Color.FromArgb(100, 149, 237));
         var cancel = CreateButton("CANCEL", Color.FromArgb(40, 40, 80));
         string? result = null;
         combine.Click += (_, _) =>

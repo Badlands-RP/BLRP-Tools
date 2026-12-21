@@ -448,6 +448,7 @@ internal static class BlacklistBundle
         try
         {
             ClothingCatalog catalog = ClothingCatalog.LoadAsync(root).GetAwaiter().GetResult();
+            if (!BlacklistBundleDialog.SearchSelfTest(root, catalog)) return false;
             BlacklistAssetSearchResult angels = Find(root, catalog, "Angels of Death");
             BlacklistAssetSearchResult leo = Find(root, catalog, "LEO");
             if (angels.Items.Count != 2 || angels.Items[0].Files.Count != 2 || angels.Items[1].Files.Count != 2 ||
