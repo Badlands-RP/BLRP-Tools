@@ -104,7 +104,7 @@ internal sealed class MainForm : Form
         _extractBaseFiles.Enabled = false;
         _replaceDrawable = CreateButton("Replace model…", async (_, _) => await ReplaceDrawableAsync(), true);
         _replaceDrawable.Enabled = false;
-        _replaceTexture = CreateButton("Replace one texture...", async (_, _) => await ReplaceTextureAsync(), true);
+        _replaceTexture = CreateButton("Replace textures...", async (_, _) => await ReplaceTextureAsync(), true);
         _replaceTexture.Enabled = false;
         _deleteDrawable = CreateButton("Delete item…", async (_, _) => await DeleteDrawableAsync());
         _blacklistDrawable = CreateButton("Set item access…", async (_, _) => await BlacklistDrawableAsync(), true);
@@ -386,7 +386,7 @@ internal sealed class MainForm : Form
         layout.Controls.Add(BuildActionPanel(
             (addModel, "Add a model and textures to a free clothing number."),
             (addTextures, "Append new texture variants to an existing item."),
-            (_replaceTexture, "Swap one existing variant. Keep its slot, model and access."),
+            (_replaceTexture, "Replace one or many existing variants, with before/after previews."),
             (_duplicateIntoCategory, "Copy the selected item to a new slot; leave the source in place."),
             (_replaceDrawable, "Swap model and textures; keep its number and access rules."),
             (_blacklistDrawable, "Edit who can wear the selected existing item. Separate from the new-item default above."),
@@ -1429,28 +1429,31 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            string? oldPath = PickTextureVariant(item, variants);
-            if (oldPath == null) return;
             using var source = new OpenFileDialog
             {
-                Title = $"Choose the edited YTD for {Path.GetFileName(oldPath)}",
+                Title = "Select one or more edited YTDs for the selected item",
                 Filter = "Texture dictionaries (*.ytd)|*.ytd",
                 CheckFileExists = true,
-                Multiselect = false,
-                InitialDirectory = Path.GetDirectoryName(oldPath)
+                Multiselect = true,
+                InitialDirectory = Path.GetDirectoryName(item.FilePath)
             };
             if (ImportDirectories.Show(source, this, texture: true) != DialogResult.OK) return;
-            string fileName = Path.GetFileName(oldPath);
-            if (!ConfirmRepoWrite("Replace one texture variant",
-                    DescribeTarget(item) +
-                    $"\n\nExisting variant:\n{oldPath}\n\nEdited YTD:\n{source.FileName}" +
-                    "\n\nThe original filename, texture slot, model, other variants and access rules stay the same. " +
-                    "A recovery copy of the old texture is always kept."))
-                return;
+            IReadOnlyList<(string Target, string Source)> pairs;
+            if (source.FileNames.Length == 1)
+            {
+                string? oldPath = PickTextureVariant(item, variants);
+                if (oldPath == null) return;
+                pairs = [(oldPath, source.FileName)];
+            }
+            else pairs = ClothingImporter.MatchTextureVariants(catalog, item, source.FileNames);
 
             bool optimize = _optimizeImportedTextures.Checked;
-            SetBusy(true, $"Replacing {fileName}...");
-            string backup = await Task.Run(() => ClothingImporter.ReplaceTextureVariant(catalog, item, oldPath, source.FileName, optimize));
+            SetBusy(true, $"Preparing {pairs.Count} texture replacement(s)...");
+            TextureReplacementPlan plan = await Task.Run(() => ClothingImporter.PrepareTextureReplacements(catalog, item, pairs, optimize));
+            using var review = new TextureReplacementDialog(plan, DescribeTarget(item));
+            if (review.ShowDialog(this) != DialogResult.OK) return;
+            SetBusy(true, $"Applying {pairs.Count} reviewed texture replacement(s)...");
+            string backup = await Task.Run(() => ClothingImporter.ApplyTextureReplacements(catalog, plan));
             try
             {
                 ClothingModelQuality quality = await Task.Run(() => catalog.InspectQuality(item));
@@ -1458,12 +1461,12 @@ internal sealed class MainForm : Form
             }
             catch (Exception error)
             {
-                ShowError($"The texture was replaced, but its QC could not refresh. Recovery copy:\n{backup}\n\n{error.Message}");
+                ShowError($"The textures were replaced, but their QC could not refresh. Recovery copy:\n{backup}\n\n{error.Message}");
                 return;
             }
 
-            SetStatus($"Replaced {fileName}. The clothing number and access are unchanged." + BackupStatus(backup), false);
-            MessageBox.Show(this, $"Replaced {fileName}.\n\nOriginal texture saved to:\n{backup}", "Texture replaced",
+            SetStatus($"Replaced {pairs.Count} texture variant(s)." + BackupStatus(backup), false);
+            MessageBox.Show(this, $"Replaced {pairs.Count} texture variant(s).\n\nOriginal textures saved to:\n{backup}", "Textures replaced",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception error) { ShowError(error.Message); }
@@ -1508,7 +1511,7 @@ internal sealed class MainForm : Form
         }).ToArray());
         layout.Controls.Add(choices, 0, 2);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-        var next = CreateButton("Choose edited YTD...", (_, _) => dialog.DialogResult = DialogResult.OK, true);
+        var next = CreateButton("Review replacement...", (_, _) => dialog.DialogResult = DialogResult.OK, true);
         next.Width = 191;
         next.Enabled = false;
         choices.SelectedIndexChanged += (_, _) => next.Enabled = choices.SelectedIndex >= 0;

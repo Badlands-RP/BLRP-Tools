@@ -3,9 +3,18 @@
 Find, inspect, and manage streamed clothing without guessing which workspace is active.
 
 - **Find & Preview:** Choose the character, category, and in-game number. The first custom number is calculated by default. Use **Advanced** to override lookup for the current workspace, gender and category for this session without renumbering files. **Export selected item** saves one model and every matching texture to a ZIP. Custom ZIPs include a reimport manifest.
-- **Import & Edit:** Add an item or variant, replace a model, or edit its settings. **Replace one texture...** swaps an installed single-texture YTD variant and backs up its original. The clothing number, access, model, and other variants stay unchanged. **Who can wear the new item?** applies only to new model imports and copies; textures have their own access prompt. **Set item access** applies to the existing selection.
+- **Import & Edit:** Add an item or variant, replace a model, or edit its settings. **Replace textures...** swaps one or more installed YTD variants in the selected item, with front and back before/after previews and automatic backups. **Who can wear the new item?** applies only to new model imports and copies; textures have their own access prompt. **Set item access** applies to the existing selection.
 - **Quality:** Scan warnings and compare LOD changes before applying or saving a copy.
 - **Store Tools:** Open a group bundle or render thumbnails to a local staging folder. Public publishing is a separate confirmation and rejects restricted images.
+
+### Replace existing textures in bulk
+
+1. Find the custom clothing item and select it in the results.
+2. Open **Import & Edit → Replace textures...** and multi-select the edited YTDs. Files with standard names such as `task_diff_001_a_uni.ytd` through `task_diff_001_m_uni.ytd` match the selected item's existing variant letters, even if the drawable number differs. A single file can be assigned manually to any existing variant.
+3. Browse the mapped variants and their front/back comparisons. The previews use the prepared YTDs, including any incoming optimisation. Unmatched or duplicate variant letters prevent the batch from proceeding.
+4. Apply the reviewed batch. The original YTDs are backed up in `.clothing-locator-backups`, and the existing model, filenames, internal texture names, slot numbers and access rules are preserved.
+
+Group clothing bundles also provide **Reimport bundle...** for a previously exported ZIP or folder manifest. This overwrites the listed repository assets, including models and textures, from their corresponding edited files.
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 

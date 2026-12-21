@@ -2,6 +2,11 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.8
+
+- Replace existing YTD variants in bulk from Import & Edit. Match variant letters across drawable numbers, compare front and back previews, and apply the reviewed batch with retained backups.
+- Renamed the group bundle action to Reimport bundle to clarify that it uses the original export manifest.
+
 ## 1.10.7
 
 - Replace one existing clothing texture from Import & Edit, with an automatic backup. Keeps the model, other variants, clothing number, and access rules unchanged.

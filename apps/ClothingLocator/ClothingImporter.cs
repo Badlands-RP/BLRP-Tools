@@ -39,6 +39,9 @@ internal sealed record ClothingImportPlan(
     public int RemainingSlots => ClothingImporter.MaxDrawablesPerType - CountAfterImport;
 }
 
+internal sealed record TextureReplacement(string SourcePath, string TargetPath, byte[] Original, byte[] Replacement);
+internal sealed record TextureReplacementPlan(ClothingEntry Item, byte[] Model, IReadOnlyList<TextureReplacement> Textures);
+
 internal sealed record ClothingTextureImportResult(string TexturePath, int TextureCount, string Compression);
 internal sealed class ClothingTextureBatchException(
     IReadOnlyList<ClothingTextureImportResult> completed, string failedPath, int total, Exception inner)
@@ -1019,7 +1022,51 @@ internal static class ClothingImporter
         }
     }
 
-    public static string ReplaceTextureVariant(ClothingCatalog catalog, ClothingEntry item, string targetPath,
+    public static IReadOnlyList<(string Target, string Source)> MatchTextureVariants(ClothingCatalog catalog,
+        ClothingEntry item, IReadOnlyList<string> sources)
+    {
+        // Imported clothing often uses a different drawable number (e.g. task_diff_001_a_uni).
+        // Match the component and letter, never the ordering of the selected files.
+        var pattern = new Regex(@"^(?:(?<collection>[^\^]+)\^)?" + Regex.Escape(item.Component.Code) +
+            @"_diff_(?<drawable>\d+)_(?<variant>[a-z])(?:_[a-z]+)?\.ytd$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        Match Parse(string path) => pattern.Match(Path.GetFileName(path));
+        var installed = catalog.FindTextures(item).Select(path => (Path: path, Match: Parse(path))).ToArray();
+        var matches = new List<(string Target, string Source)>();
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? sourceDrawable = null;
+        foreach (string source in sources)
+        {
+            Match match = Parse(source);
+            if (!match.Success)
+                throw new InvalidDataException($"{Path.GetFileName(source)} must have a {item.Component.Code}_diff_###_a-style filename (variant a-z). For an arbitrary filename, replace it individually.");
+            string drawable = match.Groups["collection"].Value + "^" + match.Groups["drawable"].Value;
+            sourceDrawable ??= drawable;
+            if (!drawable.Equals(sourceDrawable, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Select edited textures from one source drawable at a time.");
+            string variant = match.Groups["variant"].Value;
+            string[] candidates = installed.Where(target => target.Match.Success &&
+                target.Match.Groups["variant"].Value.Equals(variant, StringComparison.OrdinalIgnoreCase))
+                .Select(target => target.Path).ToArray();
+            if (candidates.Length != 1)
+                throw new InvalidDataException($"Variant {variant.ToUpperInvariant()} from {Path.GetFileName(source)} has {candidates.Length} matching installed textures. Choose an unambiguous existing variant or replace it individually.");
+            if (!targets.Add(candidates[0]))
+                throw new InvalidDataException($"More than one incoming file matches variant {variant.ToUpperInvariant()}.");
+            matches.Add((candidates[0], source));
+        }
+        return matches.OrderBy(pair => pair.Target, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public static TextureReplacementPlan PrepareTextureReplacements(ClothingCatalog catalog, ClothingEntry item,
+        IReadOnlyList<(string Target, string Source)> pairs, bool optimizeCompression)
+    {
+        if (pairs.Count == 0 || pairs.Select(pair => Path.GetFullPath(pair.Target)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != pairs.Count)
+            throw new InvalidDataException("Select a unique existing texture for each replacement.");
+        byte[] model = File.ReadAllBytes(item.FilePath);
+        return new TextureReplacementPlan(item, model, pairs.Select(pair =>
+            PrepareTextureReplacement(catalog, item, pair.Target, pair.Source, optimizeCompression)).ToArray());
+    }
+
+    private static TextureReplacement PrepareTextureReplacement(ClothingCatalog catalog, ClothingEntry item, string targetPath,
         string sourcePath, bool optimizeCompression)
     {
         string model = Path.GetFullPath(item.FilePath);
@@ -1055,27 +1102,68 @@ internal static class ClothingImporter
             savedTexture.Data?.FullData is not { Length: > 0 })
             throw new InvalidDataException("The replacement YTD could not be verified with the original internal texture name.");
 
-        string temp = destination + "." + Guid.NewGuid().ToString("N") + ".blrp-replacing";
+        return new TextureReplacement(source, destination, original, replacement);
+    }
+
+    public static string ApplyTextureReplacements(ClothingCatalog catalog, TextureReplacementPlan plan)
+    {
+        if (!plan.Model.AsSpan().SequenceEqual(File.ReadAllBytes(plan.Item.FilePath)))
+            throw new IOException("The model changed during review. Prepare the replacements again.");
+        void VerifyCurrent(TextureReplacement texture)
+        {
+            if (!texture.Original.AsSpan().SequenceEqual(File.ReadAllBytes(texture.TargetPath)))
+                throw new IOException($"{Path.GetFileName(texture.TargetPath)} changed during review. Prepare the replacements again.");
+        }
+        foreach (TextureReplacement texture in plan.Textures) VerifyCurrent(texture);
+
+        // Texture replacement always retains recovery copies, even if optional backups are off.
+        using var backup = new ClothingBackup(catalog.RootPath, needsRollback: true, forceKeep: true);
+        string[] temporaryFiles = plan.Textures.Select(texture => texture.TargetPath + "." + Guid.NewGuid().ToString("N") + ".blrp-replacing").ToArray();
+        int applied = 0;
         try
         {
-            File.WriteAllBytes(temp, replacement);
-            if (!original.AsSpan().SequenceEqual(File.ReadAllBytes(destination)))
-                throw new IOException("The existing texture changed during review. Select it again before replacing.");
-
-            // This operation always retains the original, even if optional backups are disabled for other actions.
-            string backupDir = Path.Combine(catalog.RootPath, ".clothing-locator-backups", "texture-" +
-                $"{DateTime.Now:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");
-            string backup = Path.Combine(backupDir, Path.GetRelativePath(catalog.RootPath, destination));
-            Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
-            File.WriteAllBytes(backup, original);
-            File.Move(temp, destination, overwrite: true);
-            return backup;
+            for (int index = 0; index < plan.Textures.Count; index++)
+                File.WriteAllBytes(temporaryFiles[index], plan.Textures[index].Replacement);
+            foreach (TextureReplacement texture in plan.Textures)
+            {
+                VerifyCurrent(texture);
+                backup.Save(texture.TargetPath, Path.GetRelativePath(catalog.RootPath, texture.TargetPath));
+            }
+            for (; applied < plan.Textures.Count; applied++)
+            {
+                VerifyCurrent(plan.Textures[applied]);
+                File.Move(temporaryFiles[applied], plan.Textures[applied].TargetPath, overwrite: true);
+            }
+            return backup.RetainedDirectory!;
+        }
+        catch (Exception error)
+        {
+            var failures = new List<Exception> { error };
+            for (int index = 0; index < applied; index++)
+            {
+                try { backup.Restore(plan.Textures[index].TargetPath); }
+                catch (IOException rollback) { failures.Add(rollback); }
+            }
+            if (failures.Count > 1)
+                throw new IOException($"Replacement failed and rollback was incomplete. Recovery copies: {backup.RetainedDirectory}", new AggregateException(failures));
+            throw;
         }
         finally
         {
-            try { File.Delete(temp); }
-            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            foreach (string temporaryFile in temporaryFiles)
+            {
+                try { File.Delete(temporaryFile); }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+            }
         }
+    }
+
+    public static string ReplaceTextureVariant(ClothingCatalog catalog, ClothingEntry item, string targetPath,
+        string sourcePath, bool optimizeCompression)
+    {
+        TextureReplacementPlan plan = PrepareTextureReplacements(catalog, item, [(targetPath, sourcePath)], optimizeCompression);
+        string directory = ApplyTextureReplacements(catalog, plan);
+        return Path.Combine(directory, Path.GetRelativePath(catalog.RootPath, targetPath));
     }
 
     internal static bool ReplaceTextureSelfTest()
@@ -1131,13 +1219,47 @@ internal static class ClothingImporter
             }
             string backup = ReplaceTextureVariant(catalog, item, textureB, source, false);
             var output = LoadYtd(textureB).TextureDict;
-            return originalB.SequenceEqual(File.ReadAllBytes(backup)) &&
+            bool singlePassed = originalB.SequenceEqual(File.ReadAllBytes(backup)) &&
                 originalA.SequenceEqual(File.ReadAllBytes(textureA)) &&
                 originalA.SequenceEqual(File.ReadAllBytes(otherItem)) &&
                 supplied.SequenceEqual(File.ReadAllBytes(source)) &&
                 new[] { model, blacklist, otherMetadata }.All(path => unchanged.SequenceEqual(File.ReadAllBytes(path))) &&
                 output.Textures?.data_items is [var replaced] && replaced.Name == "jbib_diff_000_b_uni" && replaced.Width == 32 &&
                 output.TextureNameHashes?.data_items is [var hash] && hash == JenkHash.GenHash("jbib_diff_000_b_uni");
+            if (!singlePassed) return false;
+
+            string incomingA = Path.Combine(root, "jbib_diff_042_a_uni.ytd");
+            string incomingB = Path.Combine(root, "jbib_diff_042_b_uni.ytd");
+            string missing = Path.Combine(root, "jbib_diff_042_c_uni.ytd");
+            File.WriteAllBytes(incomingA, supplied);
+            File.WriteAllBytes(incomingB, MakeYtd("replacement_b", 48, 175));
+            byte[] beforeB = File.ReadAllBytes(textureB);
+            foreach (string[] badSources in new[] { new[] { incomingA, missing }, new[] { incomingA, incomingA },
+                         new[] { incomingA, "jbib_diff_043_b_uni.ytd" }, new[] { incomingA, "task_diff_042_b_uni.ytd" } })
+            {
+                try { MatchTextureVariants(catalog, item, badSources); return false; }
+                catch (InvalidDataException) { }
+            }
+            var pairs = MatchTextureVariants(catalog, item, [incomingB, incomingA]);
+            if (pairs.Count != 2 || pairs[0] != (textureA, incomingA) || pairs[1] != (textureB, incomingB)) return false;
+            try { PrepareTextureReplacements(catalog, item, [(textureA, incomingA), (textureB, invalid)], false); return false; }
+            catch (InvalidDataException) { }
+            if (!originalA.SequenceEqual(File.ReadAllBytes(textureA)) || !beforeB.SequenceEqual(File.ReadAllBytes(textureB))) return false;
+            TextureReplacementPlan plan = PrepareTextureReplacements(catalog, item, pairs, false);
+            File.WriteAllBytes(textureB, originalB);
+            try { ApplyTextureReplacements(catalog, plan); return false; }
+            catch (IOException) { }
+            if (!originalA.SequenceEqual(File.ReadAllBytes(textureA)) || !originalB.SequenceEqual(File.ReadAllBytes(textureB))) return false;
+            File.WriteAllBytes(textureB, beforeB);
+            string batchBackup = ApplyTextureReplacements(catalog, plan);
+            return plan.Textures.All(texture => texture.Original.SequenceEqual(File.ReadAllBytes(
+                    Path.Combine(batchBackup, Path.GetRelativePath(root, texture.TargetPath)))) &&
+                texture.Replacement.SequenceEqual(File.ReadAllBytes(texture.TargetPath))) &&
+                LoadYtd(textureA).TextureDict.Textures.data_items[0].Name == "jbib_diff_000_a_uni" &&
+                LoadYtd(textureB).TextureDict.Textures.data_items[0].Name == "jbib_diff_000_b_uni" &&
+                LoadYtd(textureB).TextureDict.Textures.data_items[0].Width == 48 &&
+                originalA.SequenceEqual(File.ReadAllBytes(otherItem)) &&
+                new[] { model, blacklist, otherMetadata }.All(path => unchanged.SequenceEqual(File.ReadAllBytes(path)));
         }
         finally { fixture.Delete(recursive: true); }
     }

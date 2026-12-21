@@ -1,8 +1,8 @@
 namespace BLRP.ClothingLocator;
 
-internal sealed class ClothingBackup(string root, bool needsRollback = false) : IDisposable
+internal sealed class ClothingBackup(string root, bool needsRollback = false, bool forceKeep = false) : IDisposable
 {
-    private readonly bool _keep = ImportDirectories.KeepLocalBackups;
+    private readonly bool _keep = forceKeep || ImportDirectories.KeepLocalBackups;
     private readonly Dictionary<string, string?> _originals = new(StringComparer.OrdinalIgnoreCase);
     private string? _directory;
     private bool _recoveryNeeded;

@@ -42,7 +42,7 @@ internal sealed class BlacklistBundleDialog : Form
         _previewSelected = CreateButton("Preview item", (_, _) => PreviewSelected(), true);
         _extractSelected = CreateButton("Export selected folder...", async (_, _) => await ExtractSelectedAsync(), true);
         _zipAll = CreateButton("ZIP all group matches...", async (_, _) => await ZipAllAsync(), true);
-        _reimport = CreateButton("Replace repo files...", async (_, _) => await ReimportAsync());
+        _reimport = CreateButton("Reimport bundle...", async (_, _) => await ReimportAsync());
 
         BuildInterface();
         ConfigureGrid();

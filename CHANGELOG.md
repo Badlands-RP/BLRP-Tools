@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.59
+
+- Clothing Utility 1.10.8 adds bulk texture replacement for custom clothing with front/back comparisons and automatic recovery copies.
+- Renames the group export reimport action for clarity.
+
 ## v1.0.58
 
 - Open Audio Occlusion from the Hub and select a FiveM map folder. Inspect MLO rooms and portals on a floor plan or in the 3D collision view.
