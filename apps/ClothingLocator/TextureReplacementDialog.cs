@@ -9,22 +9,29 @@ internal sealed class TextureReplacementDialog : Form
     private readonly Button _apply = new() { Text = "Apply replacements", AutoSize = true, Enabled = false };
     private readonly Button _editMappings = new() { Text = "Edit mappings...", AutoSize = true, DialogResult = DialogResult.Retry, Enabled = false };
     private readonly Button _cancel = new() { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
-    private readonly PictureBox[] _pictures = Enumerable.Range(0, 4).Select(_ => new PictureBox
+    private static readonly LodPreviewView InitialView = new(-.25f, .12f, 1f);
+    private readonly LodMeshPreview[] _previews = Enumerable.Range(0, 4).Select(index => new LodMeshPreview
     {
         Dock = DockStyle.Fill,
-        BackColor = Color.FromArgb(14, 14, 30),
-        SizeMode = PictureBoxSizeMode.Zoom,
-        Margin = new Padding(4)
+        Margin = new Padding(4),
+        DefaultView = InitialView with { Yaw = InitialView.Yaw + (index >= 2 ? MathF.PI : 0) }
     }).ToArray();
-    private readonly Bitmap[][] _images;
+    private readonly Label _zoom = new() { AutoSize = true, Margin = new Padding(8, 7, 8, 0) };
+    private readonly bool[] _ready;
     private readonly string?[] _errors;
+    private LodPreviewView _view = InitialView;
     private bool _rendering;
     private bool _cancelRequested;
+    private bool _closing;
+    private bool _updatingList;
+    private int _selectionVersion;
+    private readonly SemaphoreSlim _selectionLoad = new(1);
+    private sealed record ScenePair(LodPreviewScene Before, LodPreviewScene After);
 
     public TextureReplacementDialog(TextureReplacementPlan plan, string target)
     {
         _plan = plan;
-        _images = new Bitmap[plan.Textures.Count][];
+        _ready = new bool[plan.Textures.Count];
         _errors = new string?[plan.Textures.Count];
         Text = "Review texture replacements";
         StartPosition = FormStartPosition.CenterParent;
@@ -36,11 +43,12 @@ internal sealed class TextureReplacementDialog : Form
         Font = new Font("Segoe UI", 10F);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 4 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 5 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
         var heading = new Label
@@ -55,7 +63,18 @@ internal sealed class TextureReplacementDialog : Form
         _variants.BackColor = Color.FromArgb(40, 40, 80);
         _variants.ForeColor = Color.White;
         for (int i = 0; i < plan.Textures.Count; i++) _variants.Items.Add(VariantLabel(i));
-        layout.Controls.Add(_variants, 0, 2);
+        var viewTools = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+        viewTools.Controls.Add(new Label { Text = "Drag to rotate · Right-drag to pan · Scroll to zoom", AutoSize = true, Margin = new Padding(4, 7, 8, 0) });
+        var zoomOut = new Button { Text = "−", AutoSize = true, AccessibleName = "Zoom out" };
+        var zoomIn = new Button { Text = "+", AutoSize = true, AccessibleName = "Zoom in" };
+        var reset = new Button { Text = "Reset view", AutoSize = true };
+        zoomOut.Click += (_, _) => ApplyView(_view with { Zoom = Math.Max(.25f, _view.Zoom * .8f) });
+        zoomIn.Click += (_, _) => ApplyView(_view with { Zoom = Math.Min(4f, _view.Zoom * 1.25f) });
+        reset.Click += (_, _) => ApplyView(InitialView);
+        viewTools.Controls.AddRange([zoomOut, _zoom, zoomIn, reset]);
+        layout.Controls.Add(viewTools, 0, 2);
+        layout.SetColumnSpan(viewTools, 2);
+        layout.Controls.Add(_variants, 0, 3);
         var comparison = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Margin = Padding.Empty };
         comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -64,13 +83,18 @@ internal sealed class TextureReplacementDialog : Form
         comparison.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
         comparison.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         string[] names = ["Before · front", "After · front", "Before · back", "After · back"];
-        for (int i = 0; i < _pictures.Length; i++)
+        for (int i = 0; i < _previews.Length; i++)
         {
             comparison.Controls.Add(new Label { Text = names[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter }, i % 2, 2 * (i / 2));
-            comparison.Controls.Add(_pictures[i], i % 2, 2 * (i / 2) + 1);
-            _pictures[i].AccessibleName = names[i];
+            LodMeshPreview preview = _previews[i];
+            int index = i;
+            comparison.Controls.Add(preview, i % 2, 2 * (i / 2) + 1);
+            preview.AccessibleName = names[i];
+            preview.ForeColor = Color.White;
+            preview.MouseEnter += (_, _) => preview.Focus();
+            preview.ViewChanged += view => ApplyView(view with { Yaw = view.Yaw - (index >= 2 ? MathF.PI : 0) }, index);
         }
-        layout.Controls.Add(comparison, 1, 2);
+        layout.Controls.Add(comparison, 1, 3);
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -78,16 +102,18 @@ internal sealed class TextureReplacementDialog : Form
         var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Dock = DockStyle.Fill };
         actions.Controls.AddRange([_cancel, _apply, _editMappings]);
         footer.Controls.Add(actions, 1, 0);
-        layout.Controls.Add(footer, 0, 3);
+        layout.Controls.Add(footer, 0, 4);
         layout.SetColumnSpan(footer, 2);
         Controls.Add(layout);
         CancelButton = _cancel;
         _apply.Click += (_, _) => ConfirmApply();
-        _variants.SelectedIndexChanged += (_, _) => ShowSelection();
+        _variants.SelectedIndexChanged += async (_, _) => { if (!_updatingList) await ShowSelectionAsync(); };
+        ApplyView(InitialView);
         _variants.SelectedIndex = 0;
         Shown += async (_, _) => await RenderAllAsync();
         FormClosing += (_, e) =>
         {
+            _closing = true;
             if (!_rendering) return;
             // Let the current background render release its bitmaps before closing.
             _cancelRequested = true;
@@ -101,17 +127,71 @@ internal sealed class TextureReplacementDialog : Form
     {
         var texture = _plan.Textures[index];
         string name = Path.GetFileName(texture.TargetPath).Split('^')[^1];
-        return name + (_errors[index] != null ? "  [failed]" : _images[index] != null ? "  [ready]" : "");
+        return name + (_errors[index] != null ? "  [failed]" : _ready[index] ? "  [ready]" : "");
     }
 
-    private void ShowSelection()
+    private void ApplyView(LodPreviewView view, int changedIndex = -1)
     {
-        int index = _variants.SelectedIndex;
-        if (index < 0) return;
+        _view = view;
+        _zoom.Text = $"{view.Zoom:P0}";
+        for (int i = 0; i < _previews.Length; i++)
+        {
+            if (i != changedIndex)
+                _previews[i].SetView(view with { Yaw = view.Yaw + (i >= 2 ? MathF.PI : 0) });
+        }
+    }
+
+    private void UpdateMapping(int index)
+    {
         TextureReplacement texture = _plan.Textures[index];
         _mapping.Text = $"Before: {Path.GetFileName(texture.TargetPath)}\nAfter: {Path.GetFileName(texture.SourcePath)}" +
             (_errors[index] is { } error ? $"\nPreview failed: {error}" : "");
-        for (int i = 0; i < _pictures.Length; i++) _pictures[i].Image = _images[index]?[i];
+    }
+
+    private async Task ShowSelectionAsync()
+    {
+        int index = _variants.SelectedIndex;
+        if (index < 0) return;
+        int selectionVersion = ++_selectionVersion;
+        UpdateMapping(index);
+        foreach (LodMeshPreview preview in _previews) preview.Clear();
+        if (!_ready[index] || _errors[index] != null) return;
+        await _selectionLoad.WaitAsync();
+        try
+        {
+            if (_closing || IsDisposed || selectionVersion != _selectionVersion) return;
+            ScenePair pair = await Task.Run(() => LoadPair(_plan.Model, _plan.Textures[index]));
+            if (_closing || IsDisposed || selectionVersion != _selectionVersion) return;
+            DisplayPair(pair);
+        }
+        catch (Exception error)
+        {
+            if (_closing || IsDisposed || selectionVersion != _selectionVersion) return;
+            foreach (LodMeshPreview preview in _previews) preview.Clear();
+            _errors[index] = error.Message;
+            UpdateVariantLabel(index);
+            UpdateMapping(index);
+            if (!_rendering) UpdateReadyStatus();
+        }
+        finally { _selectionLoad.Release(); }
+    }
+
+    private void DisplayPair(ScenePair pair)
+    {
+        for (int i = 0; i < _previews.Length; i++)
+            _previews[i].SetScene(i % 2 == 0 ? pair.Before : pair.After);
+    }
+
+    private void UpdateVariantLabel(int index)
+    {
+        int selected = _variants.SelectedIndex;
+        _updatingList = true;
+        try
+        {
+            _variants.Items[index] = VariantLabel(index);
+            _variants.SelectedIndex = selected;
+        }
+        finally { _updatingList = false; }
     }
 
     private async Task RenderAllAsync()
@@ -121,41 +201,44 @@ internal sealed class TextureReplacementDialog : Form
         {
             _status.Text = $"Rendering {index + 1} of {_plan.Textures.Count}...";
             TextureReplacement texture = _plan.Textures[index];
-            try { _images[index] = await Task.Run(() => RenderPair(_plan.Model, texture)); }
+            try
+            {
+                ScenePair pair = await Task.Run(() => LoadPair(_plan.Model, texture, validateRender: true));
+                _ready[index] = true;
+                if (!_closing && _variants.SelectedIndex == index) DisplayPair(pair);
+            }
             catch (Exception error) { _errors[index] = error.Message; }
-            int selected = _variants.SelectedIndex;
-            _variants.Items[index] = VariantLabel(index);
-            _variants.SelectedIndex = selected;
-            ShowSelection();
+            UpdateVariantLabel(index);
+            if (_variants.SelectedIndex == index) UpdateMapping(index);
         }
         _rendering = false;
         if (_cancelRequested) { DialogResult = DialogResult.Cancel; Close(); return; }
+        UpdateReadyStatus();
+        _apply.Enabled = _editMappings.Enabled = true;
+    }
+
+    private void UpdateReadyStatus()
+    {
         int failed = _errors.Count(error => error != null);
         _status.Text = failed == 0
             ? "Previews ready. Review each variant, then apply the batch."
             : $"{failed} preview(s) failed. Select the affected variants for details.";
-        _apply.Enabled = _editMappings.Enabled = true;
     }
 
-    private static Bitmap[] RenderPair(byte[] model, TextureReplacement texture)
+    private static ScenePair LoadPair(byte[] model, TextureReplacement texture, bool validateRender = false)
     {
-        var images = new List<Bitmap>();
-        try
+        LodPreviewScene before = LodPreviewScene.Load(model, ClothingPreviewLod.High, texture.Original, strict: true);
+        LodPreviewScene after = LodPreviewScene.Load(model, ClothingPreviewLod.High, texture.Replacement, strict: true);
+        if (validateRender)
         {
-            LodPreviewScene before = LodPreviewScene.Load(model, ClothingPreviewLod.High, texture.Original, strict: true);
-            LodPreviewScene after = LodPreviewScene.Load(model, ClothingPreviewLod.High, texture.Replacement, strict: true);
-            foreach (float yaw in new[] { -0.25f, MathF.PI - 0.25f })
+            // Verify every comparison up front, but retain only the selected variant's scenes and frames.
+            foreach (float yaw in new[] { InitialView.Yaw, InitialView.Yaw + MathF.PI })
             {
-                images.Add(before.Render(512, 512, yaw, 0.12f, 1f));
-                images.Add(after.Render(512, 512, yaw, 0.12f, 1f));
+                using Bitmap beforeImage = before.Render(256, 256, yaw, InitialView.Pitch, 1f);
+                using Bitmap afterImage = after.Render(256, 256, yaw, InitialView.Pitch, 1f);
             }
-            return images.ToArray();
         }
-        catch
-        {
-            foreach (Bitmap image in images) image.Dispose();
-            throw;
-        }
+        return new ScenePair(before, after);
     }
 
     private void ConfirmApply()
@@ -170,14 +253,4 @@ internal sealed class TextureReplacementDialog : Form
             DialogResult = DialogResult.OK;
     }
 
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            foreach (PictureBox picture in _pictures) picture.Image = null;
-            foreach (Bitmap[]? images in _images)
-                if (images != null) foreach (Bitmap image in images) image.Dispose();
-        }
-        base.Dispose(disposing);
-    }
 }

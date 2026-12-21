@@ -47,6 +47,7 @@ internal sealed class MainForm : Form
     private readonly RowStyle _qualityFilterRow = new(SizeType.Absolute, 0);
     private readonly List<Button> _taskButtons = new();
     private readonly List<Panel> _taskViewports = new();
+    private Action? _fitTaskViewport;
     private readonly TableLayoutPanel _qualityFilters = new()
     {
         Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = Padding.Empty,
@@ -184,8 +185,8 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(18, 12, 18, 12),
             ColumnCount = 1, RowCount = 5
         };
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 57));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 102));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 94));
         var tasksRow = new RowStyle(SizeType.Absolute, 251);
         page.RowStyles.Add(tasksRow);
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -206,7 +207,7 @@ internal sealed class MainForm : Form
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 53));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var logo = new PictureBox
         {
@@ -231,8 +232,8 @@ internal sealed class MainForm : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 133));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.Controls.Add(CreateLabel("Target EUP workspace", 9, AccentLight, FontStyle.Bold), 0, 0);
         _rootPath.AccessibleName = "Target EUP workspace folder";
@@ -269,10 +270,11 @@ internal sealed class MainForm : Form
 
         int active = -1;
         var pageHeights = new List<int>();
-        AddPage("Find && Preview", 152, BuildSearchCard(), 214);
+        AddPage("Find && Preview", 152, BuildSearchCard(), 182);
         AddPage("Import && Edit", 145, BuildEditCard(), ImportAudienceHeight + ActionRowsHeight(5));
         AddPage("Quality", 117, BuildQualityCard(), ActionRowsHeight(2));
         AddPage("Store Tools", 133, BuildStoreCard(), ActionRowsHeight(1));
+        _fitTaskViewport = FitViewport;
         SelectPage(0);
         tasks.HandleCreated += (_, _) => FitViewport();
         ClientSizeChanged += (_, _) => FitViewport();
@@ -340,23 +342,22 @@ internal sealed class MainForm : Form
                 SetTaskButton(_taskButtons[active], true);
             }
             finally { host.ResumeLayout(); }
+            FitViewport();
         }
 
         void FitViewport()
         {
-            int tallest = 0;
-            for (int i = 0; i < _taskViewports.Count; i++)
-            {
-                Panel viewport = _taskViewports[i];
-                Control content = viewport.Controls[0];
-                int needed = Math.Max(pageHeights[i], content.GetPreferredSize(new Size(host.Width, 0)).Height);
-                content.Height = needed;
-                int scrollHeight = needed + viewport.Padding.Vertical;
-                viewport.AutoScrollMinSize = new Size(0, scrollHeight);
-                tallest = Math.Max(tallest, scrollHeight);
-            }
-            int preferred = navigationHeight + tallest + tasks.Margin.Vertical + 10;
-            int available = Math.Max(161, ClientSize.Height - 455);
+            if (active < 0) return;
+            Panel viewport = _taskViewports[active];
+            Control content = viewport.Controls[0];
+            int needed = Math.Max(pageHeights[active], content.GetPreferredSize(new Size(host.Width, 0)).Height);
+            content.Height = needed;
+            int scrollHeight = needed + viewport.Padding.Vertical;
+            viewport.AutoScrollMinSize = new Size(0, scrollHeight);
+            int preferred = navigationHeight + scrollHeight + tasks.Margin.Vertical;
+            // Give the active task its actual height, with scrolling on short windows.
+            // Keep the results and outfit area usable even on larger task pages.
+            int available = Math.Max(161, ClientSize.Height - 455 - (int)_qualityFilterRow.Height);
             int height = Math.Min(preferred, available);
             if (outerRow.Height == height) return;
             outerRow.Height = height;
@@ -498,14 +499,14 @@ internal sealed class MainForm : Form
     private Control BuildNumberSearch()
     {
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(0, 0, 16, 0), ColumnCount = 3, RowCount = 6, Margin = Padding.Empty };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var heading = CreateLabel("Find by in-game clothing number", 10, TextPrimary, FontStyle.Bold);
@@ -523,10 +524,10 @@ internal sealed class MainForm : Form
         panel.Controls.Add(_clothingNumber, 2, 2);
         var locate = CreateButton("Find by number", async (_, _) => await LocateNumberAsync(), true);
         locate.Dock = DockStyle.Top;
-        locate.Height = 39;
+        locate.Height = 34;
         panel.Controls.Add(locate, 0, 3);
         panel.SetColumnSpan(locate, 2);
-        var advanced = CreateButton("Advanced numbering…", EditNumbering);
+        var advanced = CreateButton("Advanced...", EditNumbering);
         advanced.AccessibleDescription = "Review or override the first custom clothing number for this gender and category.";
         panel.Controls.Add(advanced, 2, 3);
         _repoActions.Add(locate);
@@ -546,10 +547,10 @@ internal sealed class MainForm : Form
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(16, 0, 0, 0), ColumnCount = 2, RowCount = 5 };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 137));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 41));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var heading = CreateLabel("Find exact copies of a model file", 10, TextPrimary, FontStyle.Bold);
@@ -564,7 +565,7 @@ internal sealed class MainForm : Form
         panel.Controls.Add(CreateButton("Choose YDD…", BrowseYdd), 1, 2);
         var locate = CreateButton("Find exact model copies", async (_, _) => await LocateDuplicatesAsync(), true);
         locate.Dock = DockStyle.Top;
-        locate.Height = 39;
+        locate.Height = 34;
         panel.Controls.Add(locate, 0, 3);
         panel.SetColumnSpan(locate, 2);
         _repoActions.Add(locate);
@@ -582,11 +583,11 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6), Padding = new Padding(10, 7, 10, 5)
         };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
         layout.RowStyles.Add(_qualityFilterRow);
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 77));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
 
         var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 1, Margin = Padding.Empty };
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -747,8 +748,8 @@ internal sealed class MainForm : Form
         _results.Columns[7].DefaultCellStyle.NullValue = "—";
         _results.Columns[8].Width = 190;
         _results.Columns[9].Width = 72;
-        _results.Columns[10].MinimumWidth = 205;
-        _results.Columns[10].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        _results.Columns[10].Width = 205;
+        _results.Columns[10].MinimumWidth = 100;
         string[] columnHelp = [
             "Male or female freemode body.", "GTA clothing or prop slot.", "Asset category code.",
             "The clothing number you select in-game.", "Add-on pack number; R* means Rockstar.",
@@ -759,12 +760,12 @@ internal sealed class MainForm : Form
         for (int i = 0; i < columnHelp.Length; i++)
         {
             DataGridViewColumn column = _results.Columns[i];
-            int headerWidth = TextRenderer.MeasureText(column.HeaderText, _results.ColumnHeadersDefaultCellStyle.Font).Width + 28;
+            int headerWidth = TextRenderer.MeasureText(column.HeaderText, _results.ColumnHeadersDefaultCellStyle.Font).Width + 20;
             column.MinimumWidth = Math.Max(column.MinimumWidth, headerWidth);
-            if (column.AutoSizeMode != DataGridViewAutoSizeColumnMode.Fill)
-                column.Width = Math.Max(column.Width, column.MinimumWidth);
+            column.FillWeight = Math.Max(column.Width, column.MinimumWidth);
             column.ToolTipText = columnHelp[i];
         }
+        _results.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
     }
 
     internal static bool LayoutSelfTest()
@@ -809,16 +810,21 @@ internal sealed class MainForm : Form
                 var viewport = form._taskViewports[tabIndex];
                 if (!viewport.Visible || form._taskViewports.Count(item => item.Visible) != 1 ||
                     form._results.CurrentCell != fixtureCell || form._outfitItems.SelectedIndex != 0 ||
-                    resultsBounds != form._results.RectangleToScreen(form._results.ClientRectangle) ||
+                    resultsBounds.Bottom != form._results.RectangleToScreen(form._results.ClientRectangle).Bottom ||
                     outfitBounds != form._outfitItems.RectangleToScreen(form._outfitItems.ClientRectangle) ||
                     statusBounds != statusBar.RectangleToScreen(statusBar.ClientRectangle))
                 {
                     Console.Error.WriteLine($"{tab.Text}: task navigation changed the persistent layout or selection at {size}.");
                     return false;
                 }
+                if (viewport.ClientSize.Height > viewport.Controls[0].Height + viewport.Padding.Vertical + 4)
+                {
+                    Console.Error.WriteLine($"{tab.Text}: unused task space at {size} ({viewport.ClientSize}).");
+                    return false;
+                }
                 foreach (var control in Descendants(viewport).Where(control => control is Button or TextBox or ComboBox or NumericUpDown or CheckBox))
                 {
-                    if (!FitsThroughAncestors(control, viewport) && size.Height < 800)
+                    if (!FitsThroughAncestors(control, viewport))
                     {
                         viewport.ScrollControlIntoView(control);
                         Application.DoEvents();
@@ -847,7 +853,7 @@ internal sealed class MainForm : Form
         }
         foreach (DataGridViewColumn column in form._results.Columns)
         {
-            if (column.Width < TextRenderer.MeasureText(column.HeaderText, form._results.ColumnHeadersDefaultCellStyle.Font).Width + 24)
+            if (column.Width < TextRenderer.MeasureText(column.HeaderText, form._results.ColumnHeadersDefaultCellStyle.Font).Width + 16)
             {
                 Console.Error.WriteLine($"Column {column.HeaderText} does not fit its heading.");
                 return false;
@@ -2121,6 +2127,7 @@ internal sealed class MainForm : Form
         _showingQualityResults = qualityByPath != null;
         _qualityFilterRow.Height = _showingQualityResults ? 44 : 0;
         _qualityFilters.Visible = _showingQualityResults;
+        _fitTaskViewport?.Invoke();
         if (_showingQualityResults)
         {
             ClothingEntry[] results = _results.Rows.Cast<DataGridViewRow>().Select(row => (ClothingEntry)row.Tag!).ToArray();
@@ -2240,6 +2247,7 @@ internal sealed class MainForm : Form
         _showingQualityResults = false;
         _qualityFilterRow.Height = 0;
         _qualityFilters.Visible = false;
+        _fitTaskViewport?.Invoke();
         _selectedBaseEntry = entry;
         _extractBaseFiles.Enabled = true;
         _replaceDrawable.Enabled = _replaceTexture.Enabled = false;

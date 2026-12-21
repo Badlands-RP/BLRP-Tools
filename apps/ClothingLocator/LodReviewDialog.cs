@@ -49,7 +49,7 @@ internal sealed class ClothingPreviewDialog : Form
         layout.Controls.Add(_preview, 0, 2);
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         var close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
-        footer.Controls.Add(new Label { Text = "Drag or use arrow keys to rotate. Scroll or use +/- to zoom. Home resets the view.", AutoSize = true, Margin = new Padding(0, 8, 10, 0) });
+        footer.Controls.Add(new Label { Text = "Drag to rotate, right-drag to pan, scroll to zoom. Home resets the view.", AutoSize = true, Margin = new Padding(0, 8, 10, 0) });
         footer.Controls.Add(close);
         layout.Controls.Add(footer, 0, 3);
         CancelButton = close;
@@ -498,22 +498,24 @@ internal sealed class LodReviewDialog : Form
     }
 }
 
+internal readonly record struct LodPreviewView(float Yaw, float Pitch, float Zoom, float PanX = 0, float PanY = 0);
+
 internal sealed class LodMeshPreview : Control
 {
     private LodPreviewScene? _scene;
     private Bitmap? _frame;
     private readonly System.Windows.Forms.Timer _settle = new() { Interval = 140 };
     private Point _lastMouse;
-    private float _yaw = -0.65f;
-    private float _pitch = 0.35f;
-    private float _zoom = 1f;
+    public LodPreviewView DefaultView { get; init; } = new(-0.65f, 0.35f, 1f);
+    public LodPreviewView View { get; private set; } = new(-0.65f, 0.35f, 1f);
+    public event Action<LodPreviewView>? ViewChanged;
 
     public LodMeshPreview()
     {
         DoubleBuffered = true;
         SetStyle(ControlStyles.Selectable, true);
         TabStop = true;
-        AccessibleDescription = "Arrow keys rotate the model. Plus and minus zoom. Home resets the view.";
+        AccessibleDescription = "Drag left to rotate, right to pan. Scroll or use plus and minus to zoom. Arrow keys rotate. Home resets the view.";
         BackColor = Color.FromArgb(14, 14, 30);
         GotFocus += (_, _) => Invalidate();
         LostFocus += (_, _) => Invalidate();
@@ -522,21 +524,30 @@ internal sealed class LodMeshPreview : Control
         MouseDown += (_, e) => { Focus(); _lastMouse = e.Location; };
         MouseMove += (_, e) =>
         {
-            if (e.Button != MouseButtons.Left) return;
-            _yaw += (e.X - _lastMouse.X) * 0.012f;
-            _pitch = Math.Clamp(_pitch + (e.Y - _lastMouse.Y) * 0.012f, -1.5f, 1.5f);
+            int dx = e.X - _lastMouse.X, dy = e.Y - _lastMouse.Y;
+            if (e.Button == MouseButtons.Left)
+                ChangeView(View with { Yaw = View.Yaw + dx * .012f, Pitch = Math.Clamp(View.Pitch + dy * .012f, -1.5f, 1.5f) });
+            else if (e.Button == MouseButtons.Right || e.Button == MouseButtons.Middle)
+            {
+                float size = Math.Max(1, Math.Min(Width, Height));
+                ChangeView(View with { PanX = View.PanX + dx / size, PanY = View.PanY + dy / size });
+            }
             _lastMouse = e.Location;
-            RenderInteractive();
         };
-        MouseWheel += (_, e) => { _zoom = Math.Clamp(_zoom * (e.Delta > 0 ? 1.12f : 0.89f), 0.25f, 4f); RenderInteractive(); };
+        MouseWheel += (_, e) => ChangeView(View with { Zoom = Math.Clamp(View.Zoom * (e.Delta > 0 ? 1.12f : .89f), .25f, 4f) });
     }
 
     public async Task LoadAsync(string path, ClothingPreviewLod lod, string? texturePath, bool resetView = true)
     {
         LodPreviewScene scene = await Task.Run(() => LodPreviewScene.Load(path, lod, texturePath));
         if (IsDisposed) return;
+        SetScene(scene, resetView);
+    }
+
+    public void SetScene(LodPreviewScene scene, bool resetView = false)
+    {
         _scene = scene;
-        if (resetView) { _yaw = -0.65f; _pitch = 0.35f; _zoom = 1f; }
+        if (resetView) View = DefaultView;
         Render();
     }
 
@@ -554,25 +565,34 @@ internal sealed class LodMeshPreview : Control
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        LodPreviewView next;
         switch (e.KeyCode)
         {
-            case Keys.Left: _yaw -= .18f; break;
-            case Keys.Right: _yaw += .18f; break;
-            case Keys.Up: _pitch = Math.Clamp(_pitch - .18f, -1.5f, 1.5f); break;
-            case Keys.Down: _pitch = Math.Clamp(_pitch + .18f, -1.5f, 1.5f); break;
-            case Keys.Add: case Keys.Oemplus: _zoom = Math.Min(_zoom * 1.12f, 4f); break;
-            case Keys.Subtract: case Keys.OemMinus: _zoom = Math.Max(_zoom * .89f, .25f); break;
-            case Keys.Home: _yaw = -.65f; _pitch = .35f; _zoom = 1; break;
+            case Keys.Left: next = View with { Yaw = View.Yaw - .18f }; break;
+            case Keys.Right: next = View with { Yaw = View.Yaw + .18f }; break;
+            case Keys.Up: next = View with { Pitch = Math.Clamp(View.Pitch - .18f, -1.5f, 1.5f) }; break;
+            case Keys.Down: next = View with { Pitch = Math.Clamp(View.Pitch + .18f, -1.5f, 1.5f) }; break;
+            case Keys.Add: case Keys.Oemplus: next = View with { Zoom = Math.Min(View.Zoom * 1.12f, 4f) }; break;
+            case Keys.Subtract: case Keys.OemMinus: next = View with { Zoom = Math.Max(View.Zoom * .89f, .25f) }; break;
+            case Keys.Home: next = DefaultView; break;
             default: base.OnKeyDown(e); return;
         }
         e.Handled = true;
+        ChangeView(next);
+    }
+
+    public void SetZoom(float zoom) => SetView(View with { Zoom = Math.Clamp(zoom, .25f, 4f) });
+
+    public void SetView(LodPreviewView view)
+    {
+        View = view;
         RenderInteractive();
     }
 
-    public void SetZoom(float zoom)
+    private void ChangeView(LodPreviewView view)
     {
-        _zoom = Math.Clamp(zoom, 0.25f, 4f);
-        RenderInteractive();
+        SetView(view);
+        ViewChanged?.Invoke(view);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -595,6 +615,7 @@ internal sealed class LodMeshPreview : Control
     private void RenderInteractive()
     {
         _settle.Stop();
+        if (_scene == null) return;
         Render(0.5f);
         _settle.Start();
     }
@@ -604,7 +625,7 @@ internal sealed class LodMeshPreview : Control
         if (_scene == null || Width < 8 || Height < 8) return;
         int width = Math.Max(8, (int)(Width * resolutionScale));
         int height = Math.Max(8, (int)(Height * resolutionScale));
-        Bitmap next = _scene.Render(width, height, _yaw, _pitch, _zoom);
+        Bitmap next = _scene.Render(width, height, View.Yaw, View.Pitch, View.Zoom, View.PanX, View.PanY);
         Bitmap? old = _frame; _frame = next; old?.Dispose(); Invalidate();
     }
 
@@ -807,22 +828,24 @@ internal sealed class LodPreviewScene
         return new LodPreviewScene(triangles.ToArray(), center, Math.Max(radius, 0.001f));
     }
 
-    public Bitmap Render(int width, int height, float yaw, float pitch, float zoom)
+    public Bitmap Render(int width, int height, float yaw, float pitch, float zoom, float panX = 0, float panY = 0)
     {
         int background = Color.FromArgb(14, 14, 30).ToArgb();
         int[] pixels = Enumerable.Repeat(background, width * height).ToArray();
         float[] depth = Enumerable.Repeat(float.PositiveInfinity, width * height).ToArray();
         Matrix4x4 rotation = Matrix4x4.CreateRotationZ(yaw) * Matrix4x4.CreateRotationX(pitch);
-        float scale = Math.Min(width, height) * 0.44f / _radius * zoom;
+        float size = Math.Min(width, height);
+        float scale = size * 0.44f / _radius * zoom;
+        float offsetX = panX * size, offsetY = panY * size;
         foreach (LodTriangle triangle in _triangles)
         {
             Vector3 a = Vector3.Transform(triangle.A.Position - _center, rotation);
             Vector3 b = Vector3.Transform(triangle.B.Position - _center, rotation);
             Vector3 c = Vector3.Transform(triangle.C.Position - _center, rotation);
             Rasterize(pixels, depth, width, height,
-                Screen(a, triangle.A.UV, width, height, scale),
-                Screen(b, triangle.B.UV, width, height, scale),
-                Screen(c, triangle.C.UV, width, height, scale),
+                Screen(a, triangle.A.UV, width, height, scale, offsetX, offsetY),
+                Screen(b, triangle.B.UV, width, height, scale, offsetX, offsetY),
+                Screen(c, triangle.C.UV, width, height, scale, offsetX, offsetY),
                 triangle.Texture);
         }
         var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
@@ -892,8 +915,8 @@ internal sealed class LodPreviewScene
         return bitmap;
     }
 
-    private static LodScreenVertex Screen(Vector3 point, Vector2 uv, int width, int height, float scale) =>
-        new(width * 0.5f + point.X * scale, height * 0.5f - point.Z * scale, point.Y, uv);
+    private static LodScreenVertex Screen(Vector3 point, Vector2 uv, int width, int height, float scale, float offsetX = 0, float offsetY = 0) =>
+        new(width * 0.5f + point.X * scale + offsetX, height * 0.5f - point.Z * scale + offsetY, point.Y, uv);
 
     private static void Rasterize(int[] pixels, float[] depth, int width, int height,
         LodScreenVertex a, LodScreenVertex b, LodScreenVertex c, LodPreviewTexture texture, bool cullBackFaces = false,

@@ -2,6 +2,11 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.10
+
+- Rotate, pan and zoom the four replacement preview views together. The camera is retained while browsing variants, with a reset-view control.
+- Fit the task area to the active tab, reduce wasted space in restored windows, and resize result columns to the available width.
+
 ## 1.10.9
 
 - Edit automatic texture variant mappings using dropdowns, assign unmatched filenames manually, and swap targets. Return from the preview to edit mappings and regenerate comparisons.
