@@ -7,8 +7,8 @@ internal sealed record DiffuseBindings(IReadOnlyList<string> External, IReadOnly
 {
     public string? SingleExternal => Problem == null && Embedded.Count == 0 && External.Count == 1 ? External[0] : null;
     public string Description =>
-        $"External diffuse: {(External.Count > 0 ? string.Join(", ", External) : "none")}" +
-        (Embedded.Count > 0 ? $"\nEmbedded diffuse: {string.Join(", ", Embedded)}" : "") +
+        $"Model's internal texture name: {(External.Count > 0 ? string.Join(", ", External) : "none")}" +
+        (Embedded.Count > 0 ? $"\nBuilt-in texture names: {string.Join(", ", Embedded)}" : "") +
         (Problem != null ? $"\n{Problem}" : "");
 }
 
@@ -18,7 +18,7 @@ internal sealed record TextureCompatibilityCheck(DiffuseBindings Installed, Diff
 internal sealed record TextureNameCheck(string InstalledName, string IncomingName, string PreparedName, bool Repaired,
     bool Uncertain, bool SamePixels, string Details)
 {
-    public string Badge => Uncertain ? "check name" : Repaired ? "name will be fixed" : "name matches";
+    public string Badge => Uncertain ? "check internal name" : Repaired ? "name set automatically" : "name matches";
 }
 
 internal static class TextureCompatibility
@@ -64,8 +64,8 @@ internal static class TextureCompatibility
                 new(TextureUvStatus.Unverified, "Could not check the installed model’s texture layout.", error.Message, sourceModelPath));
         }
         if (string.IsNullOrWhiteSpace(sourceModelPath))
-            return new(bindings, null, new(TextureUvStatus.Unverified, "Layout not checked — choose the model that came with the textures.",
-                "The utility needs the source model (YDD) to check where a texture design goes. Choose it on the mapping screen.", null));
+            return new(bindings, null, new(TextureUvStatus.Unverified, "Layout check optional — no source model selected.",
+                "If the artist supplied a model (YDD), choose it on the mapping screen to check where the design goes.", null));
         try
         {
             YddFile source = LoadModel(File.ReadAllBytes(sourceModelPath));
@@ -145,16 +145,20 @@ internal static class TextureCompatibility
         else
         {
             uint expectedHash = JenkHash.GenHash(expected.ToLowerInvariant());
-            if (original.Lookup(expectedHash) == null || !installed.Equals(expected, StringComparison.OrdinalIgnoreCase))
-                messages.Add($"The current texture name does not match. The model expects '{expected}'.");
-            if (incoming.Lookup(expectedHash) == null || !supplied.Equals(expected, StringComparison.OrdinalIgnoreCase))
-                messages.Add($"The new texture name does not match. It will be fixed to '{expected}' when you apply the replacement.");
-            if (messages.Count == 0) messages.Add("The current and new texture names match the model.");
+            bool currentDiffers = original.Lookup(expectedHash) == null || !installed.Equals(expected, StringComparison.OrdinalIgnoreCase);
+            bool incomingDiffers = incoming.Lookup(expectedHash) == null || !supplied.Equals(expected, StringComparison.OrdinalIgnoreCase);
+            if (currentDiffers || incomingDiffers)
+            {
+                messages.Add($"The model uses the internal texture name '{expected}'.");
+                messages.Add($"Current internal name: '{installed}'\nNew internal name: '{supplied}'");
+                messages.Add("The tool sets the internal name automatically. Your variant's YTD filename keeps its own letter (A, B, C, etc.). No manual renaming is needed.");
+            }
+            else messages.Add("The internal texture names already match the model.");
         }
         if (check.Source?.SingleExternal is { } sourceName && !sourceName.Equals(supplied, StringComparison.OrdinalIgnoreCase))
         {
             uncertain = true;
-            messages.Add($"The model you chose expects '{sourceName}', but the incoming YTD uses '{supplied}'. Check that you chose the right model.");
+            messages.Add($"The source model uses the internal name '{sourceName}'. The new texture uses '{supplied}'. Check that you chose the right source model.");
         }
         if (unchanged) messages.Add("The new texture has exactly the same artwork as the current one.");
         return new(installed, supplied, prepared, repaired, uncertain, unchanged, string.Join("\n", messages));

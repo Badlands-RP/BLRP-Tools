@@ -2,6 +2,10 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.13
+
+- Clarify automatic internal texture naming during replacement. The variant filename keeps its letter, and the source model for layout checks is optional.
+
 ## 1.10.12
 
 - Check texture names and fix them when the installed model has a clear diffuse texture reference. Flag identical artwork and ambiguous references.
