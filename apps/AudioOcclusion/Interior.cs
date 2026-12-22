@@ -52,7 +52,7 @@ sealed class Link
     }
 }
 
-record Mix(string Fingerprint, uint Hash, RoomMix[] Rooms, Link[] Links)
+record Mix(string Fingerprint, uint Hash, RoomMix[] Rooms, Link[] Links, string? Layout = null)
 {
     public static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
     public string Json() => JsonSerializer.Serialize(this, Options);
@@ -119,11 +119,15 @@ sealed class Interior
     public MCMloPortalDef[] Portals => Mlo.portals ?? [];
     public uint Hash => Mlo.Hash;
 
-    public static (string Fingerprint, MloArchetype[] Items) Read(string path, bool allowEmpty = false)
+    public static (string Fingerprint, MloArchetype[] Items) Read(string path, bool allowEmpty = false, HashSet<uint>? doors = null)
     {
         var bytes = File.ReadAllBytes(path);
         var file = new YtypFile();
         file.Load(bytes);
+        if (doors != null)
+            foreach (var archetype in file.AllArchetypes ?? [])
+                if (archetype.Extensions?.OfType<MCExtensionDefDoor>().Any() == true)
+                    doors.Add(archetype.Hash);
         var items = (file.AllArchetypes ?? []).OfType<MloArchetype>().Where(m => m.rooms?.Length > 1).ToArray();
         if (items.Length == 0 && !allowEmpty) throw new InvalidDataException("No MLO with playable rooms in this YTYP.");
         return (Convert.ToHexString(SHA256.HashData(bytes)), items);
@@ -171,22 +175,41 @@ sealed class Interior
         }
         Edges = edges.OrderBy(e => e.From).ToArray();
         SetFloors(mesh);
-        Mix = new(fingerprint, Hash, Rooms.Select(_ => new RoomMix()).ToArray(), links.ToArray());
+        // A YTYP can contain multiple interiors. Identify the ordered audio
+        // layout independently of changes to other archetypes in that file.
+        var layout = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Rooms = Rooms.Select(r => r.RoomName),
+            Portals = Portals.Select(p => new
+            {
+                p.Data.roomFrom, p.Data.roomTo, Mirror = p.Data.flags & 4,
+                Corners = p.Corners.Select(c => new { c.X, c.Y, c.Z })
+            })
+        });
+        Mix = new(fingerprint, Hash, Rooms.Select(_ => new RoomMix()).ToArray(), links.ToArray(),
+            Convert.ToHexString(SHA256.HashData(layout)));
     }
 
     public void Restore(string json)
     {
-        var x = JsonSerializer.Deserialize<Mix>(json)!;
-        if (x.Fingerprint != Mix.Fingerprint || x.Hash != Hash || x.Rooms.Length != Rooms.Length ||
+        var x = JsonSerializer.Deserialize<Mix>(json) ?? throw new InvalidDataException("Empty mix.");
+        if (x.Fingerprint != Mix.Fingerprint || !TryRestore(x))
+            throw new InvalidDataException("Invalid mix or different YTYP / MLO.");
+    }
+
+    public bool TryRestore(Mix x)
+    {
+        if ((x.Layout != null && x.Layout != Mix.Layout) || x.Hash != Hash || x.Rooms.Length != Rooms.Length ||
             x.Links.Length != Portals.Length || x.Rooms.Any(r => r.Damping is < 0 or > 100 ||
                 r.Unmarked is < 0 or > 100 || r.Distance is < 0 or > 500 || r.Fade is < 0 or > 500) ||
             x.Links.Where((l, i) => !Enum.IsDefined(l.Direction) || l.RangeMetres is < 0 or > Link.MaxRange
                 || !l.Objects.Select(o => o.Model).SequenceEqual(Mix.Links[i].Objects.Select(o => o.Model))
                 || l.Objects.Any(o => o.Loss is < 0 or > 100)).Any())
-            throw new InvalidDataException("Invalid mix or different YTYP / MLO.");
+            return false;
         foreach (var link in x.Links)
             if (link.RangeMetres is float metres) link.SetRange(link.Enabled ? (int)MathF.Round(metres * 2) : 0);
-        Mix = x;
+        Mix = x with { Fingerprint = Mix.Fingerprint, Layout = Mix.Layout };
+        return true;
     }
 
     public SoundDirection Direction(Edge edge) => Portals[edge.Id].Data.roomFrom == edge.From ?
@@ -251,6 +274,27 @@ sealed class Interior
     public bool Visible(int room, int floor) => room > 0 && (Shapes.ContainsKey(room) ? ShapeAt(room, floor) != null :
         Rooms[room].BBMin.Z < Levels[floor] + .65f && Rooms[room].BBMax.Z > Levels[floor] + .01f);
 
+    // A tall exterior opening can span several floors. Route speech through
+    // the nearest point on its polygon so a listener can hear it at head height.
+    Vector3 Crossing(Edge edge, Vector3 origin)
+    {
+        if (edge.From != 0 && edge.To != 0) return edge.Center;
+        var corners = Portals[edge.Id].Corners;
+        var a = (Vector3)corners[0];
+        var best = edge.Center;
+        float distance = float.PositiveInfinity;
+        for (int i = 2; i < corners.Length; i++)
+        {
+            var b = (Vector3)corners[i - 1];
+            var c = (Vector3)corners[i];
+            if (Vector3.Cross(b - a, c - a).LengthSquared() < 1e-10f) continue;
+            SharpDX.Collision.ClosestPointPointTriangle(ref origin, ref a, ref b, ref c, out var point);
+            float d = Vector3.DistanceSquared(origin, point);
+            if (d < distance) (distance, best) = (d, point);
+        }
+        return best;
+    }
+
     // The slider's metre scale sizes the yellow guide only. MaxOcclusion changes
     // the gain estimate, while the preview source supplies the distance budget.
     public List<Arrival>[] Trace(int source, Vector3 point, float range)
@@ -269,11 +313,12 @@ sealed class Interior
             foreach (var edge in Edges.Where(e => e.From == state.Room && Allows(e)))
             {
                 var h = state.Hit;
-                float distance = h.Distance + Vector3.Distance(h.Origin, edge.Center);
+                var crossing = Crossing(edge, h.Origin);
+                float distance = h.Distance + Vector3.Distance(h.Origin, crossing);
                 if (distance >= range) continue;
                 float loss = Loss(edge);
                 float gain = h.Gain * (1 - loss / 100) * (1 - Mix.Rooms[edge.To].Damping / 100f);
-                if (gain > .001f) Add(edge.To, new(edge.Center, distance, gain, h.Steps + 1));
+                if (gain > .001f) Add(edge.To, new(crossing, distance, gain, h.Steps + 1));
             }
         return hits;
     }

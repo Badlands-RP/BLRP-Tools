@@ -9,7 +9,8 @@ sealed partial class Blueprint : Control
     public Collision? Mesh;
     public int Floor, Source, Selection;
     public V Emitter;
-    public float Range = 25, Volume = 85;
+    public const int NormalRange = 4, NormalVolume = 100;
+    public float Range = NormalRange, Volume = NormalVolume;
     public bool Orbit, Cut, Heat = true;
     public Action<int>? Pick, ScrollFloor;
     public Action? Moved;
@@ -137,6 +138,27 @@ sealed partial class Blueprint : Control
         return Volume * a.Gain * Math.Max(0, attenuation) * fade;
     }
 
+    void DrawHeat(Graphics g, SolidBrush fill, RectangleF bounds, int room, float z, List<Arrival> hits)
+    {
+        if (!Heat || hits.Count == 0 || Volume == 0) return;
+        // Even a route through several portals cannot reach beyond the free-field circle.
+        var origin = Project(Emitter);
+        float radius = Range * scale;
+        var clip = RectangleF.Intersect(bounds, ClientRectangle);
+        clip.Intersect(new RectangleF(origin.X - radius, origin.Y - radius, 2 * radius, 2 * radius));
+        for (float y = clip.Top; y < clip.Bottom; y += 5)
+            for (float x = clip.Left; x < clip.Right; x += 5)
+            {
+                float w = Math.Min(5, clip.Right - x), h = Math.Min(5, clip.Bottom - y);
+                var p = Local(new(x + w / 2, y + h / 2), z);
+                float v = 0;
+                foreach (var hit in hits) v = Math.Max(v, Level(hit, p, room));
+                if (v <= 0) continue;
+                fill.Color = Color.FromArgb((int)(60 + 1.85f * v), (int)(40 + v * .55f), (int)(110 + v * 1.35f), 205);
+                g.FillRectangle(fill, x, y, w, h);
+            }
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -163,6 +185,12 @@ sealed partial class Blueprint : Control
         {
             lo = Mesh.Min;
             hi = Mesh.Max;
+        }
+        if (!Orbit)
+        {
+            var margin = new V(NormalRange, NormalRange, 0);
+            lo -= margin;
+            hi += margin;
         }
         center = (lo + hi) / 2;
         scale = zoom * (Orbit ? Math.Min(Width - 48, Height - 48) / (hi - lo).Length() :
@@ -235,21 +263,7 @@ sealed partial class Blueprint : Control
                 targets.Insert(0, (i, rect));
                 fill.Color = Color.FromArgb(105, 38, 56, 92);
                 g.FillRectangle(fill, rect);
-                if (Heat && arrivals[i].Count > 0)
-                {
-                    var clip = RectangleF.Intersect(rect, ClientRectangle);
-                    float z = HeightAt(i);
-                    for (float y = clip.Top; y < clip.Bottom; y += 5)
-                        for (float x = clip.Left; x < clip.Right; x += 5)
-                        {
-                            var p = Local(new(x + 2.5f, y + 2.5f), z);
-                            float v = 0;
-                            foreach (var h in arrivals[i]) v = Math.Max(v, Level(h, p, i));
-                            if (v <= 0) continue;
-                            fill.Color = Color.FromArgb((int)(60 + 1.85f * v), (int)(40 + v * .55f), (int)(110 + v * 1.35f), 205);
-                            g.FillRectangle(fill, x, y, Math.Min(5, clip.Right - x), Math.Min(5, clip.Bottom - y));
-                        }
-                }
+                DrawHeat(g, fill, rect, i, HeightAt(i), arrivals[i]);
                 g.Restore(state);
                 if (!shapes.ContainsKey(i)) g.DrawRectangle(outline, rect.X, rect.Y, rect.Width, rect.Height);
                 else if (i == Selection) g.DrawEllipse(outline, at.X - 12, at.Y - 12, 24, 24);
@@ -259,6 +273,16 @@ sealed partial class Blueprint : Control
             badges.Add((at, $"{i} {r.RoomName}{level}", i));
         }
 
+        if (!Orbit && Heat && arrivals[0].Count > 0)
+        {
+            // Room zero is the space outside the same footprints used for source placement.
+            var state = g.Save();
+            foreach (var (id, rect) in targets)
+                if (shapes.TryGetValue(id, out var path)) g.SetClip(path, CombineMode.Exclude);
+                else g.SetClip(rect, CombineMode.Exclude);
+            DrawHeat(g, fill, ClientRectangle, 0, slice, arrivals[0]);
+            g.Restore(state);
+        }
         if (!Orbit && Mesh != null)
         {
             using var wall = new Pen(Color.FromArgb(165, 204, 224, 255), 2);

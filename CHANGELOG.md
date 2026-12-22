@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.67
+
+- Audio Occlusion restores compatible saved mixes after YTYP changes and adds a whole-interior BLRP preset with door and glass detection.
+
 ## v1.0.66
 
 - Clothing Utility 1.10.15 supports up to 255 clothing models per category and gender in addon 5, with updated FiveM clients and server.

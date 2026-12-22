@@ -28,11 +28,36 @@ or run `BLRP.AudioOcclusion.exe`.
 - **Sound preview** — Adjust **Source range (m)** and **Volume (%)** for the
   current session. The dashed circle shows the source range. Blue is quiet,
   mint is loud and each percentage estimates the volume at a room marker.
+  Right-click either side of an exterior portal. The shading shows how much
+  range remains after reaching the opening and accounts for its direction
+  and loss. Outdoor shading excludes the current floor's room footprints.
+
+The defaults model BLRP's pma-voice **Normal** mode with native audio.
+The talker proximity is **4 m**. The **12 m** listener search radius only
+selects potential recipients. Ordinary speech uses native audio without a
+fixed volume override, so **100%** represents the unattenuated source.
+Custom voice zones can change the range.
 
 The preview follows the strongest route through up to five portals. It accounts
 for distance, room damping and fade, and assumes maximum loss for attached
 objects. **The preview is an estimate.** Check the result in FiveM with the
 server's audio and voice settings.
+
+## BLRP preset
+
+Choose **BLRP preset · whole interior** to apply the Sandy Shores Fleeca
+settings to the selected MLO. This opens every eligible portal both ways,
+including exterior portals. It resets room damping to 0%, unmarked loss to
+70% and fade to 0–50 m. Attached models use 50% maximum occlusion, or 80%
+for recognized vault doors. The preset leaves excluded portals alone.
+
+The tool checks door extensions, local fragment glass windows, known Fleeca
+models and matching model filenames. It keeps existing positive door and
+glass flags. Review **Attached models** for each portal, especially when
+models come from another resource or only a hash is available. The popup
+checkboxes change every attachment on that portal. Empty openings have no
+model to flag. Save the mix or export when ready. Applying the preset only
+changes the editor session and leaves the source controls as set.
 
 ## Rooms and portals
 
@@ -93,6 +118,15 @@ export. The native filenames stay the same.
 
 **Save mix** and **Load mix** let you keep a separate JSON copy. Use the same
 YTYP file and archetype when loading it. Older mixes default to both directions.
+Opening a map or its `stream` folder restores compatible map mixes even after
+a YTYP update. The editor checks the archetype, room and portal counts, and
+ordered attachment models. New mixes also record room names, portal endpoints
+and corners in a layout fingerprint. Review recovered assignments under **Files**
+before exporting, especially with older mixes that lack this fingerprint.
+Incompatible revisions open with defaults and a warning. Opening leaves the
+saved file untouched. Export to map backs up a changed revision as
+`mix.previous-<id>.json` beside the new mix.
+
 Without a saved mix, the editor starts from defaults. It does not import existing
 YMT or REL overrides and may block overwriting files without matching sources.
 

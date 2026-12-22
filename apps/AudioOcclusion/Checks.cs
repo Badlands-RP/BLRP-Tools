@@ -2,6 +2,37 @@ namespace BLRP.AudioOcclusion;
 
 sealed partial class MainForm
 {
+    static void CheckPreset(StreamFolder folder, Interior scene, Placement placement)
+    {
+        var snapshot = scene.Mix.Json();
+        try
+        {
+            var sample = new Attachment();
+            BlrpPreset.Classify(sample, "shop_glass_door_l.ydr", false, false);
+            if (!sample.Door || !sample.Glass || sample.Loss != 50) throw new Exception("Glass door detection failed.");
+            sample = new();
+            BlrpPreset.Classify(sample, "bank_doorframe01.ydr", false, false);
+            if (sample.Door || sample.Glass) throw new Exception("Door frame classified as a leaf.");
+            foreach (var link in scene.Mix.Links) link.SetRange(0);
+            foreach (var room in scene.Mix.Rooms) room.Damping = 100;
+            BlrpPreset.Apply(scene, folder);
+            scene.Restore(scene.Mix.Json());
+            if (scene.Edges.Any(e => !scene.Allows(e) || scene.Loss(e) is not (50 or 70 or 80)) ||
+                scene.Mix.Rooms.Any(r => r.Damping != 0 || r.Unmarked != 70 || r.Distance != 0 || r.Fade != 50))
+                throw new Exception("BLRP preset did not restore the whole interior.");
+            var metadata = Export.Compile(scene, placement).Item1;
+            if (metadata.Descendants("RoomIdx").Count() != scene.Edges.Length)
+                throw new Exception("BLRP preset export omitted routes.");
+            sample = new() { Model = unchecked((uint)-1068142766) };
+            BlrpPreset.Classify(sample, "gabz_fleeca_customerwindows.ydr", false, false);
+            if (sample.Glass) throw new Exception("Fleeca window assembly differs from the native mix.");
+            sample = new() { Model = unchecked((uint)-1185205679) };
+            BlrpPreset.Classify(sample, null, false, false);
+            if (!sample.Door || sample.Glass || sample.Loss != 80) throw new Exception("Fleeca vault detection failed.");
+        }
+        finally { scene.Restore(snapshot); }
+    }
+
     internal static void CheckPortalPreview(Interior scene, Placement placement)
     {
         var edge = scene.Edges.FirstOrDefault(e => e.From == 0);
@@ -12,8 +43,31 @@ sealed partial class MainForm
             foreach (var item in scene.Mix.Links) item.SetRange(0);
             scene.Mix.Rooms[0] = new();
             scene.Mix.Rooms[edge.To] = new();
-            using var plan = new Blueprint { Scene = scene, Range = 25, Volume = 100 };
+            using var plan = new Blueprint { Scene = scene };
             var link = scene.Mix.Links[edge.Id];
+            link.Direction = scene.Direction(edge);
+            link.SetRange(100);
+            var zone = Blueprint.Zones(scene, edge.Id).Single();
+            var metre = SharpDX.Vector3.Normalize(zone.End - zone.Start);
+            // Exercise an off-centre crossing, especially below the midpoint
+            // of a double-height bank entrance.
+            var low = (SharpDX.Vector3)scene.Portals[edge.Id].Corners.MinBy(c => c.Z);
+            var crossing = SharpDX.Vector3.Lerp(edge.Center, low, .65f);
+            var speaker = crossing - metre;
+            var listener = crossing + metre;
+            if (plan.Range != 4 || plan.Volume != 100 ||
+                scene.Trace(edge.To, speaker, plan.Range)[0].Count != 0)
+                throw new Exception("Normal speech defaults or one-way exterior routing failed.");
+            link.Direction = SoundDirection.Both;
+            foreach (var (from, to) in new[] { (0, edge.To), (edge.To, 0) })
+            {
+                var hit = scene.Trace(from, from == 0 ? speaker : listener, plan.Range)[to].Single();
+                if (SharpDX.Vector3.Distance(hit.Origin, crossing) > .01f ||
+                    plan.Level(hit, from == 0 ? listener : speaker, to) is <= 0 or > 51 ||
+                    plan.Level(hit, crossing + (from == 0 ? 3.1f : -3.1f) * metre, to) != 0)
+                    throw new Exception("Exterior portal did not preserve the remaining speech range.");
+            }
+            plan.Range = 25;
             link.Direction = scene.Direction(edge);
             link.SetRange(1);
             var arrival = scene.Trace(0, edge.Center, plan.Range)[edge.To].Single();
@@ -34,6 +88,9 @@ sealed partial class MainForm
     // and a second MLO against a disposable manifest, never the input map.
     internal static void CheckMap(string path)
     {
+        if (!ErrorDetail(new Exception("\0")).Contains("Exception") ||
+            !ErrorDetail(new Exception("", new IOException("File locked"))).Contains("File locked"))
+            throw new Exception("Missing fallback error details.");
         var input = "-- files { 'unused' }\nfiles {\n    'map.xml', -- keep this\n}\n";
         var expectedTable = input.Replace("    'map.xml'", "    'blrp_00000001_game.dat151.rel',\n    'map.xml'");
         var updated = MapResource.Register(System.Text.Encoding.UTF8.GetBytes(input), 1);
@@ -58,12 +115,39 @@ sealed partial class MainForm
                 var loaded = folder.Load(i);
                 var scene = loaded.Scene;
                 var placement = files.Placements[0];
+                if (loaded.MixStatus == MixLoad.Recovered)
+                {
+                    var saved = System.Text.Json.JsonSerializer.Deserialize<Mix>(
+                        File.ReadAllText(Path.Combine(resource.Source(scene), "mix.json")))!;
+                    var expected = saved with { Fingerprint = files.Fingerprint, Layout = scene.Mix.Layout };
+                    var stream = folder with { Root = Path.Combine(resource.Root, "stream"), Map = null };
+                    if (scene.Mix.Json() != expected.Json() || stream.Load(i).Scene.Mix.Json() != expected.Json())
+                        throw new Exception("Recovered settings differ from the saved map mix.");
+                }
+                // Exercise a first export before any of the serializer checks.
+                // Keep the actual manifest syntax and bracketed resource path.
+                var copy = new MapResource(Path.Combine(test.Root, "[maps]", Path.GetFileName(resource.Root)));
+                Directory.CreateDirectory(Path.Combine(copy.Root, "stream"));
+                if (!File.Exists(copy.Manifest)) File.Copy(resource.Manifest, copy.Manifest);
+                using (var editor = new MainForm())
+                {
+                    var original = scene.Mix.Json();
+                    editor.UseFolder(folder with { Root = copy.Root, Map = copy }, i, loaded);
+                    editor.ApplyPreset();
+                    editor.Publish();
+                    var first = File.ReadAllBytes(copy.Manifest);
+                    editor.Publish();
+                    if (!first.SequenceEqual(File.ReadAllBytes(copy.Manifest)) || !copy.HasMix(scene))
+                        throw new Exception("Preset export with the resource manifest failed.");
+                    scene.Restore(original);
+                }
                 CheckPortalPreview(scene, placement);
+                CheckPreset(folder, scene, placement);
                 using var form = new MainForm();
                 form.UseFolder(folder, i, loaded);
                 if (form.export.Text != "Export to map" || form.placements.SelectedItem is not Placement)
                     throw new Exception("Map export mode not selected.");
-                if (resource.HasMix(scene))
+                if (loaded.MixStatus == MixLoad.Current)
                 {
                     var expected = Export.Files(scene, placement, resource.Root, resource.Source(scene));
                     foreach (var pair in expected.Where(x => x.Key.EndsWith(".rel") || x.Key.EndsWith(".ymt")))
@@ -100,7 +184,24 @@ sealed partial class MainForm
                 test.RestoreMix(restored);
                 if (!merged.SequenceEqual(File.ReadAllBytes(test.Manifest)) || restored.Mix.Json() != scene.Mix.Json())
                     throw new Exception("Repeated export or mix restore failed.");
-                Console.WriteLine($"PASS {files.Name}  {Path.GetFileName(named)}  {placement.Proxy}.ymt  saved mix: {resource.HasMix(scene)}");
+                var mixPath = Path.Combine(named, "mix.json");
+                var previous = scene.Mix with { Fingerprint = "previous" };
+                File.WriteAllText(mixPath, (previous with { Layout = "different" }).Json());
+                if (fixture.Load(i).MixStatus != MixLoad.Incompatible)
+                    throw new Exception("Incompatible portal layout accepted.");
+                File.WriteAllText(mixPath, previous.Json());
+                if (fixture.Load(i).Scene.Mix.Json() != scene.Mix.Json())
+                    throw new Exception("Matching layout was not restored.");
+                var stale = (previous with { Layout = null }).Json();
+                File.WriteAllText(mixPath, stale);
+                var reopened = fixture.Load(i);
+                if (reopened.MixStatus != MixLoad.Recovered || reopened.Scene.Mix.Json() != scene.Mix.Json() || File.ReadAllText(mixPath) != stale)
+                    throw new Exception("Changed YTYP failed to recover compatible legacy mix.");
+                test.Install(reopened.Scene, placement);
+                if (File.ReadAllText(Directory.GetFiles(named, "mix.previous-*.json").Single()) != stale ||
+                    fixture.Load(i).MixStatus != MixLoad.Current)
+                    throw new Exception("Previous mix backup or replacement failed.");
+                Console.WriteLine($"PASS {files.Name}  {Path.GetFileName(named)}  {placement.Proxy}.ymt  saved mix: {loaded.MixStatus}");
                 tested++;
             }
             if (tested == 0) throw new Exception("No matching placements.");

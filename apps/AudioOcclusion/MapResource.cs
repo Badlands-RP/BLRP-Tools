@@ -4,6 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace BLRP.AudioOcclusion;
 
+enum MixLoad { Missing, Current, Recovered, Incompatible }
+
 sealed record MapResource(string Root)
 {
     public string Manifest => Path.Combine(Root, "fxmanifest.lua");
@@ -57,10 +59,21 @@ sealed record MapResource(string Root)
 
     public bool HasMix(Interior scene) => File.Exists(Path.Combine(Source(scene), "mix.json"));
 
-    public void RestoreMix(Interior scene)
+    static bool DifferentRevision(string json, Interior scene)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.GetProperty("Fingerprint").GetString() != scene.Mix.Fingerprint;
+    }
+
+    public MixLoad RestoreMix(Interior scene)
     {
         var path = Path.Combine(Source(scene), "mix.json");
-        if (File.Exists(path)) scene.Restore(File.ReadAllText(path));
+        if (!File.Exists(path)) return MixLoad.Missing;
+        var mix = JsonSerializer.Deserialize<Mix>(File.ReadAllText(path)) ?? throw new InvalidDataException("Empty mix.");
+        bool changed = mix.Fingerprint != scene.Mix.Fingerprint;
+        if (scene.TryRestore(mix)) return changed ? MixLoad.Recovered : MixLoad.Current;
+        if (!changed) throw new InvalidDataException($"Invalid mix for this interior in {path}.");
+        return MixLoad.Incompatible;
     }
 
     // Only insert ASCII. A one-byte view keeps indices aligned with the original
@@ -163,6 +176,10 @@ sealed record MapResource(string Root)
         }
 
         Directory.CreateDirectory(editable);
+        // Keep the previous revision recoverable even after an intentional export.
+        string mixPath = Path.Combine(editable, "mix.json");
+        if (managed && DifferentRevision(File.ReadAllText(mixPath), scene))
+            File.Copy(mixPath, Path.Combine(editable, $"mix.previous-{Guid.NewGuid():N}.json"));
         int applied = 0;
         try
         {

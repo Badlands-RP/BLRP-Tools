@@ -26,11 +26,13 @@ sealed record InteriorFiles(string Name, string Fingerprint, MloArchetype Mlo, P
     }
 }
 
-sealed record LoadedInterior(Interior Scene, Collision? Mesh, string[] Warnings);
+sealed record LoadedInterior(Interior Scene, Collision? Mesh, string[] Warnings, MixLoad MixStatus = MixLoad.Missing);
 
 sealed record StreamFolder(string Root, InteriorFiles[] Items, string[] Warnings, MapResource? Map = null)
 {
     public IReadOnlyDictionary<uint, string> ModelNames { get; init; } = new Dictionary<uint, string>();
+    public HashSet<uint> DoorModels { get; init; } = [];
+    public HashSet<uint> GlassModels { get; init; } = [];
 
     public static StreamFolder Open(string root)
     {
@@ -50,14 +52,25 @@ sealed record StreamFolder(string Root, InteriorFiles[] Items, string[] Warnings
     public LoadedInterior Load(int index)
     {
         var loaded = Items[index].Load();
-        Map?.RestoreMix(loaded.Scene);
-        return loaded;
+        var source = Map;
+        if (source == null && Path.GetFileName(Root).Equals("stream", StringComparison.OrdinalIgnoreCase)
+            && Path.GetDirectoryName(Root) is string parent && File.Exists(Path.Combine(parent, "fxmanifest.lua")))
+            source = new MapResource(parent);
+        var status = source?.RestoreMix(loaded.Scene) ?? MixLoad.Missing;
+        string? note = status switch
+        {
+            MixLoad.Recovered => "YTYP changed. Saved mix restored. Review portal assignments before export.",
+            MixLoad.Incompatible => "YTYP layout or mix incompatible. Opened with defaults. Export will back up the previous mix.",
+            _ => null
+        };
+        return loaded with { MixStatus = status, Warnings = note == null ? loaded.Warnings : [note, .. loaded.Warnings] };
     }
 
     public static StreamFolder Single(string path)
     {
-        var file = Interior.Read(path);
-        return new(path, file.Items.Select(m => new InteriorFiles(m.Name, file.Fingerprint, m, [], [], [])).ToArray(), []);
+        var doors = new HashSet<uint>();
+        var file = Interior.Read(path, doors: doors);
+        return new(path, file.Items.Select(m => new InteriorFiles(m.Name, file.Fingerprint, m, [], [], [])).ToArray(), []) { DoorModels = doors };
     }
 
     static uint AssetHash(string path)
@@ -85,9 +98,10 @@ sealed record StreamFolder(string Root, InteriorFiles[] Items, string[] Warnings
         }
 
         var types = new List<(string Path, string Fingerprint, MloArchetype Mlo)>();
+        var doors = new HashSet<uint>();
         ScanFiles(".ytyp", path =>
         {
-            var file = Interior.Read(path, allowEmpty: true);
+            var file = Interior.Read(path, allowEmpty: true, doors: doors);
             foreach (var mlo in file.Items)
             {
                 try
@@ -143,8 +157,21 @@ sealed record StreamFolder(string Root, InteriorFiles[] Items, string[] Warnings
         // Only label an attachment if its hash matches one local model filename.
         var names = Files(".ydr").Concat(Files(".yft")).GroupBy(AssetHash)
             .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => Path.GetFileName(g.Single()));
+        var glass = new HashSet<uint>();
+        var attached = items.SelectMany(i => i.Mlo.portals ?? [], (i, p) =>
+            (p.AttachedObjects ?? []).Select(index => (uint)i.Mlo.entities[index].Data.archetypeName))
+            .SelectMany(models => models).ToHashSet();
+        ScanFiles(".yft", path =>
+        {
+            var hash = AssetHash(path);
+            if (!attached.Contains(hash) || !names.ContainsKey(hash)) return;
+            var file = new YftFile();
+            file.Load(File.ReadAllBytes(path));
+            if (file.Fragment?.GlassWindowsCount > 0) glass.Add(hash);
+        });
         return new(root, items.OrderByDescending(i => !Interior.NeedsSingleRoomBounds(i.Mlo) || i.Bounds.Length > 0)
             .ThenByDescending(i => i.Placements.Length > 0).ThenByDescending(i => i.Bounds.Length > 0)
-            .ThenByDescending(i => i.Mlo.portals?.Length > 0).ToArray(), errors.ToArray()) { ModelNames = names };
+            .ThenByDescending(i => i.Mlo.portals?.Length > 0).ToArray(), errors.ToArray())
+            { ModelNames = names, DoorModels = doors, GlassModels = glass };
     }
 }

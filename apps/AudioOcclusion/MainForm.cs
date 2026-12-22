@@ -58,10 +58,37 @@ sealed partial class MainForm : Form
         b.Click += (_, _) => Try(action);
         return b;
     }
-    static void Try(Action action)
+    static string ErrorDetail(Exception error)
+    {
+        var details = new List<string>();
+        for (Exception? e = error; e != null; e = e.InnerException)
+        {
+            string message = e.Message.Replace("\0", "").Trim();
+            if (message.Length == 0) message = e.TargetSite?.Name ?? "No additional details were supplied.";
+            details.Add($"{e.GetType().Name} (0x{e.HResult:X8}) — {message}");
+        }
+        return string.Join(Environment.NewLine, details);
+    }
+
+    static void Try(Action action, string? exportTarget = null)
     {
         try { action(); }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "Audio Occlusion", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception ex)
+        {
+            string message = ErrorDetail(ex);
+            if (exportTarget != null)
+            {
+                message = $"Audio export failed for {exportTarget}\n\n{message}";
+                try
+                {
+                    string log = Path.Combine(Path.GetTempPath(), $"BLRP-AudioExport-{Guid.NewGuid():N}.log");
+                    File.WriteAllText(log, $"{DateTimeOffset.Now:O}\n{message}\n\n{ex}");
+                    message += $"\n\nDiagnostic log\n{log}";
+                }
+                catch (Exception logError) { message += $"\n\nCould not write diagnostic log. {ErrorDetail(logError)}"; }
+            }
+            MessageBox.Show(message, "Audio Occlusion", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     public MainForm(string? startFolder = null)
@@ -82,7 +109,7 @@ sealed partial class MainForm : Form
         brand.Font = new("Cascadia Mono", 14, FontStyle.Bold);
         brand.Margin = new(4, 6, 20, 0);
         var openMap = Button("Open map folder");
-        export.Click += (_, _) => Try(Publish);
+        export.Click += (_, _) => Try(Publish, folder?.Root ?? "the selected interior");
         openMap.Click += async (_, _) => await OpenMap();
         AllowDrop = true;
         DragEnter += (_, e) => e.Effect = !loading && e.Data?.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files
@@ -139,11 +166,12 @@ sealed partial class MainForm : Form
             interiors,
             Caption("Placement for export"),
             placements,
+            ActionButton("BLRP preset · whole interior", ApplyPreset),
             Caption("02   SOUND PREVIEW", true),
             source,
             heat,
-            Number("Source range (m)", 25, 500, v => view.Range = v, 1),
-            Number("Volume (%)", 85, 100, v => view.Volume = v),
+            Number("Source range (m)", Blueprint.NormalRange, 500, v => view.Range = v, 1),
+            Number("Volume (%)", Blueprint.NormalVolume, 100, v => view.Volume = v),
             Caption("Blue → mint  ·  quiet → loud\n% at room marker  ·  estimated\nRing = free-field limit\nYellow = passes   Red = blocked"),
             Caption("03   EDIT AUDIO", true),
             selection,
@@ -249,7 +277,7 @@ sealed partial class MainForm : Form
             if (!IsDisposed)
             {
                 status.Text = "Could not load interior.";
-                MessageBox.Show(this, ex.Message, "Audio Occlusion", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, ErrorDetail(ex), "Audio Occlusion", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
         finally
@@ -280,7 +308,7 @@ sealed partial class MainForm : Form
         placements.Items.AddRange(files.Placements);
         if (placements.Items.Count > 0) placements.SelectedIndex = 0;
         status.Text = $"Interiors  {next.Items.Length}   •   Placements  {placements.Items.Count}   •   Triangles  {loaded.Mesh?.Triangles.Count ?? 0:N0}   •   " +
-            (fileNotes.Length > 0 ? fileNotes[0] : next.Map?.HasMix(loaded.Scene) == true ? "Saved map mix loaded." : "Click a portal to set reach and direction.");
+            (fileNotes.Length > 0 ? fileNotes[0] : loaded.MixStatus == MixLoad.Current ? "Saved map mix loaded." : "Click a portal to set reach and direction.");
     }
     void ShowFiles()
     {
@@ -355,6 +383,17 @@ sealed partial class MainForm : Form
         File.WriteAllText(dialog.FileName, s.Mix.Json());
         saved = s.Mix.Json();
         status.Text = "Saved " + dialog.FileName;
+    }
+    void ApplyPreset()
+    {
+        var scene = Require();
+        if (!Discard()) return;
+        BlrpPreset.Apply(scene, folder);
+        Inspect();
+        var links = scene.Edges.Select(e => e.Id).Distinct().Select(i => scene.Mix.Links[i]).ToArray();
+        var items = links.SelectMany(l => l.Objects).ToArray();
+        status.Text = $"BLRP preset applied to {links.Length} portals · {items.Count(o => o.Door)} door and " +
+            $"{items.Count(o => o.Glass)} glass attachments. Review flags before export.";
     }
     void LoadMix()
     {
@@ -442,23 +481,27 @@ sealed partial class MainForm : Form
                 var routes = Caption("", true);
                 var detail = Caption("");
                 Add(routes, detail, Caption("Yellow shows the slider scale. FiveM can carry sound beyond it."));
+                var models = new List<(Attachment Item, Label Label, string Name)>();
                 if (link.Objects.Length > 0)
                 {
                     Add(Caption("Attached models", true), Caption("Door and Glass apply only to these models."));
-                    foreach (var group in link.Objects.GroupBy(o => o.Model))
+                    foreach (var item in link.Objects)
                     {
-                        var name = folder?.ModelNames.GetValueOrDefault(group.Key);
-                        Add(Caption($"{(name == null ? "" : name + "\n")}0x{group.Key:X8}  × {group.Count()}"));
+                        var label = Caption("");
+                        models.Add((item, label, folder?.ModelNames.GetValueOrDefault(item.Model) ?? $"0x{item.Model:X8}"));
+                        Add(label);
                     }
                 }
                 void UpdateZone()
                 {
+                    foreach (var (item, label, name) in models)
+                        label.Text = $"{name}\n{item.Loss}% loss{(item.Door ? " · Door" : "")}{(item.Glass ? " · Glass" : "")}";
                     ShowRoutes();
                     string Side(int room) => room == 0 ? "Outside" : $"R{room}";
                     routes.Text = string.Join("\n", edges.Select(e => $"{Side(e.From)} → {Side(e.To)}   {(s.Reach(e) > 0 ? $"{s.Reach(e):0.#} m" : "Blocked")}"));
                     var active = edges.Where(s.Allows).ToArray();
                     detail.Text = active.Length == 0 ? "Both directions removed from the audio paths." :
-                        link.Objects.Length > 0 ? $"Native max occlusion  {s.Loss(active[0])}%\nApplies to all attached models." :
+                        link.Objects.Length > 0 ? $"Native max occlusion  {s.Loss(active[0])}%\nSlider edits all attached models." :
                         (active.Any(e => s.SharedLoss(e.From) == null) ? "Different empty opening ranges. Export keeps the shared room loss." :
                         "Empty openings share each room’s native loss.") + "\nNo model for a native glass flag.";
                     view.Invalidate();
