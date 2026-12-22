@@ -1,4 +1,4 @@
-param([string]$Version = '1.0.64')
+param([string]$Version = '1.0.65')
 
 $ErrorActionPreference = 'Stop'
 $releaseRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'release'))

@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.65
+
+- Clothing Utility 1.10.14 simplifies routine texture naming messages and retains prominent warnings for issues that need review.
+
 ## v1.0.64
 
 - Clothing Utility 1.10.13 clarifies the difference between the YTD filename and the internal texture name during replacement.

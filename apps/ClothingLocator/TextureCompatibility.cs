@@ -12,13 +12,16 @@ internal sealed record DiffuseBindings(IReadOnlyList<string> External, IReadOnly
         (Problem != null ? $"\n{Problem}" : "");
 }
 
-internal enum TextureUvStatus { Match, Changed, Unverified }
-internal sealed record TextureUvCheck(TextureUvStatus Status, string Summary, string Details, string? SourceModelPath);
+internal enum TextureUvStatus { Match, Changed, Unverified, NotChecked }
+internal sealed record TextureUvCheck(TextureUvStatus Status, string Summary, string Details, string? SourceModelPath)
+{
+    public bool RequiresReview => Status is TextureUvStatus.Changed or TextureUvStatus.Unverified;
+}
 internal sealed record TextureCompatibilityCheck(DiffuseBindings Installed, DiffuseBindings? Source, TextureUvCheck Uv);
 internal sealed record TextureNameCheck(string InstalledName, string IncomingName, string PreparedName, bool Repaired,
     bool Uncertain, bool SamePixels, string Details)
 {
-    public string Badge => Uncertain ? "check internal name" : Repaired ? "name set automatically" : "name matches";
+    public string Summary => Uncertain ? "Check the texture name in Details." : Repaired ? "Texture name handled automatically." : "Texture name matches.";
 }
 
 internal static class TextureCompatibility
@@ -64,8 +67,8 @@ internal static class TextureCompatibility
                 new(TextureUvStatus.Unverified, "Could not check the installed model’s texture layout.", error.Message, sourceModelPath));
         }
         if (string.IsNullOrWhiteSpace(sourceModelPath))
-            return new(bindings, null, new(TextureUvStatus.Unverified, "Layout check optional — no source model selected.",
-                "If the artist supplied a model (YDD), choose it on the mapping screen to check where the design goes.", null));
+            return new(bindings, null, new(TextureUvStatus.NotChecked, "Optional layout check skipped.",
+                "If the artist supplied a model (YDD), you can choose it to check the layout.", null));
         try
         {
             YddFile source = LoadModel(File.ReadAllBytes(sourceModelPath));
@@ -149,17 +152,13 @@ internal static class TextureCompatibility
             bool incomingDiffers = incoming.Lookup(expectedHash) == null || !supplied.Equals(expected, StringComparison.OrdinalIgnoreCase);
             if (currentDiffers || incomingDiffers)
             {
-                messages.Add($"The model uses the internal texture name '{expected}'.");
-                messages.Add($"Current internal name: '{installed}'\nNew internal name: '{supplied}'");
-                messages.Add("The tool sets the internal name automatically. Your variant's YTD filename keeps its own letter (A, B, C, etc.). No manual renaming is needed.");
+                messages.Add("Texture name handled automatically. No action needed.");
+                messages.Add($"Internal name used: '{expected}'. Your YTD filename keeps its variant letter.");
             }
-            else messages.Add("The internal texture names already match the model.");
+            else messages.Add("Texture name matches. No action needed.");
         }
         if (check.Source?.SingleExternal is { } sourceName && !sourceName.Equals(supplied, StringComparison.OrdinalIgnoreCase))
-        {
-            uncertain = true;
-            messages.Add($"The source model uses the internal name '{sourceName}'. The new texture uses '{supplied}'. Check that you chose the right source model.");
-        }
+            messages.Add($"The supplied model uses a different internal name ('{sourceName}').");
         if (unchanged) messages.Add("The new texture has exactly the same artwork as the current one.");
         return new(installed, supplied, prepared, repaired, uncertain, unchanged, string.Join("\n", messages));
     }
@@ -308,11 +307,14 @@ internal static class TextureCompatibility
         }
         var installed = DictionaryWith("old_name");
         var incoming = DictionaryWith("new_name");
-        var uvResult = new TextureUvCheck(TextureUvStatus.Unverified, "", "", null);
+        var uvResult = new TextureUvCheck(TextureUvStatus.NotChecked, "", "", null);
         TextureNameCheck fixedName = CheckName(new(new(["target_name"], [], null), null, uvResult), installed, incoming);
         TextureNameCheck unclearName = CheckName(new(new(["one", "two"], [], null), null, uvResult), installed, incoming);
+        TextureNameCheck differentSourceName = CheckName(new(new(["target_name"], [], null), new(["source_name"], [], null), uvResult), installed, incoming);
+        if (uvResult.RequiresReview || !new TextureUvCheck(TextureUvStatus.Changed, "", "", null).RequiresReview ||
+            !new TextureUvCheck(TextureUvStatus.Unverified, "", "", null).RequiresReview) return false;
         if (fixedName.PreparedName != "target_name" || !fixedName.Repaired || fixedName.Uncertain ||
-            unclearName.PreparedName != "old_name" || !unclearName.Uncertain) return false;
+            unclearName.PreparedName != "old_name" || !unclearName.Uncertain || differentSourceName.Uncertain) return false;
         return CompareTriangles([triangle, other], [triangle, split]) == new UvComparison(2, 3, 1) &&
             CompareTriangles([triangle], [reordered]) == new UvComparison(1, 0) &&
             CompareTriangles([triangle], [changed]) == new UvComparison(1, 1) &&

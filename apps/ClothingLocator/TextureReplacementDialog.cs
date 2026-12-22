@@ -48,7 +48,7 @@ internal sealed class TextureReplacementDialog : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
@@ -61,15 +61,15 @@ internal sealed class TextureReplacementDialog : Form
         layout.SetColumnSpan(heading, 2);
         var compatibilityRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         compatibilityRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        compatibilityRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175));
+        compatibilityRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
         TextureUvCheck uv = plan.Compatibility.Uv;
         var uvStatus = new Label
         {
             Text = uv.Summary + (uv.SourceModelPath != null ? $"\nSource: {Path.GetFileName(uv.SourceModelPath)}" : ""),
-            ForeColor = uv.Status == TextureUvStatus.Match ? Color.LightGreen : uv.Status == TextureUvStatus.Changed || uv.SourceModelPath != null ? Color.Gold : Color.LightSkyBlue,
-            Font = new Font(Font, FontStyle.Bold), Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft
+            ForeColor = uv.RequiresReview ? Color.Gold : uv.Status == TextureUvStatus.Match ? Color.LightGreen : Color.Silver,
+            Font = new Font(Font, uv.RequiresReview ? FontStyle.Bold : FontStyle.Regular), Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft
         };
-        var details = new Button { Text = "Check details...", Dock = DockStyle.Fill };
+        var details = new Button { Text = "Details...", Dock = DockStyle.Fill };
         details.Click += (_, _) => ShowCompatibilityDetails();
         compatibilityRow.Controls.Add(uvStatus, 0, 0);
         compatibilityRow.Controls.Add(details, 1, 0);
@@ -145,7 +145,7 @@ internal sealed class TextureReplacementDialog : Form
     {
         var texture = _plan.Textures[index];
         string name = Path.GetFileName(texture.TargetPath).Split('^')[^1];
-        string check = texture.NameCheck.Uncertain ? "  [check name]" : texture.NameCheck.Repaired ? "  [auto name]" : "";
+        string check = texture.NameCheck.Uncertain ? "  [check name]" : "";
         return name + check + (_errors[index] != null ? "  [preview failed]" : _ready[index] ? "  [ready]" : "");
     }
 
@@ -227,12 +227,11 @@ internal sealed class TextureReplacementDialog : Form
     {
         TextureReplacement texture = _plan.Textures[index];
         TextureNameCheck name = texture.NameCheck;
-        _mapping.Text = $"Current file: {Path.GetFileName(texture.TargetPath).Split('^')[^1]} · internal name '{name.InstalledName}'\n" +
-            $"New file: {Path.GetFileName(texture.SourcePath).Split('^')[^1]} · internal name '{name.IncomingName}'\n" +
-            $"Internal name when saved: '{name.PreparedName}' · {name.Badge}" + (name.SamePixels ? " · same artwork" : "") +
-            "\nThe variant filename keeps its own letter." +
+        _mapping.Text = $"Current: {Path.GetFileName(texture.TargetPath).Split('^')[^1]}\n" +
+            $"New: {Path.GetFileName(texture.SourcePath).Split('^')[^1]}\n" + name.Summary +
+            (name.SamePixels ? " Same artwork as current." : "") +
             (_errors[index] is { } error ? $"\nPreview failed: {error}" : "");
-        _mapping.ForeColor = name.Uncertain ? Color.Gold : name.Repaired ? Color.LightSkyBlue : Color.White;
+        _mapping.ForeColor = name.Uncertain || _errors[index] != null ? Color.Gold : Color.White;
     }
 
     private async Task ShowSelectionAsync()
@@ -331,16 +330,18 @@ internal sealed class TextureReplacementDialog : Form
     private void ShowCompatibilityDetails()
     {
         TextureCompatibilityCheck check = _plan.Compatibility;
-        string text = $"{check.Uv.Summary}\n\n{check.Uv.Details}\n\nInstalled model\n{check.Installed.Description}";
-        if (check.Uv.SourceModelPath != null) text += $"\n\nSource model: {check.Uv.SourceModelPath}";
-        if (check.Source != null) text += $"\n{check.Source.Description}";
+        string text = "";
+        bool warning = check.Uv.RequiresReview;
         if (_variants.SelectedIndex is int index && index >= 0)
         {
             TextureReplacement texture = _plan.Textures[index];
-            text += $"\n\n{Path.GetFileName(texture.TargetPath)}\n{texture.NameCheck.Details}";
+            text = $"{Path.GetFileName(texture.TargetPath).Split('^')[^1]}\n{texture.NameCheck.Details}\n\n";
+            warning |= texture.NameCheck.Uncertain;
         }
-        MessageBox.Show(this, text, "Texture compatibility", MessageBoxButtons.OK,
-            check.Uv.Status == TextureUvStatus.Changed ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        text += $"{check.Uv.Summary}\n{check.Uv.Details}";
+        if (check.Uv.SourceModelPath != null) text += $"\nSource model: {Path.GetFileName(check.Uv.SourceModelPath)}";
+        MessageBox.Show(this, text, "Texture details", MessageBoxButtons.OK,
+            warning ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
     }
 
     private void ConfirmApply()
@@ -355,8 +356,8 @@ internal sealed class TextureReplacementDialog : Form
             warning += "\n\nThe layout could not be fully checked. Make sure the design looks right in the preview.";
         if (MessageBox.Show(this,
                 $"Replace {_plan.Textures.Count} existing YTD(s) for the selected clothing item?\n\n" +
-                "The tool adjusts the internal texture names when needed. Each file keeps its variant letter. The original files will be backed up." + warning,
-                Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.OK)
+                "The original files will be backed up." + warning,
+                Text, MessageBoxButtons.OKCancel, warning.Length > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK)
             DialogResult = DialogResult.OK;
     }
 
