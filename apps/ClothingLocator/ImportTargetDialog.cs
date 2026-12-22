@@ -24,7 +24,7 @@ internal sealed class ImportTargetDialog : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
         var plan = plans[0];
@@ -66,10 +66,11 @@ internal sealed class ImportTargetDialog : Form
         if (_targets.SelectedIndex < 0) return;
         ClothingImportPlan plan = _plans[_targets.SelectedIndex];
         _details.Text = $"Writes model, textures and game settings in {plan.RootPath}" + Environment.NewLine +
-            $"Add-on {plan.Pack} · #{plan.GlobalIndex} · {plan.CountAfterImport}/128 slots used" +
-            (plan.CountAfterImport >= 120 ? " · Near capacity" : "") +
-            (plan.ReusesSlot ? Environment.NewLine + "Existing access rules on this number may still apply." : "");
-        _details.ForeColor = plan.CountAfterImport >= 120 ? Color.FromArgb(255, 192, 92) : Color.FromArgb(200, 213, 231);
+            $"Add-on {plan.Pack} · #{plan.GlobalIndex} · {plan.CountAfterImport}/{plan.SlotLimit} slots used" +
+            (plan.NearCapacity ? " · Near capacity" : "") +
+            (plan.ReusesSlot ? Environment.NewLine + "Existing access rules on this number may still apply." : "") +
+            (plan.UsesExpandedSlot ? Environment.NewLine + "This slot requires updated FiveM clients and server." : "");
+        _details.ForeColor = plan.NearCapacity || plan.UsesExpandedSlot ? Color.FromArgb(255, 192, 92) : Color.FromArgb(200, 213, 231);
         _import.Text = $"Import item #{plan.GlobalIndex}";
     }
 

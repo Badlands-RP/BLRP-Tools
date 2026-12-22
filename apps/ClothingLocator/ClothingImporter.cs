@@ -36,7 +36,10 @@ internal sealed record ClothingImportPlan(
 {
     public bool ReusesSlot => PackDrawableIndex < ExistingCount;
     public int CountAfterImport => ExistingCount + (ReusesSlot ? 0 : 1);
-    public int RemainingSlots => ClothingImporter.MaxDrawablesPerType - CountAfterImport;
+    public int SlotLimit => ClothingImporter.GetDrawableLimit(Pack, Component);
+    public int RemainingSlots => Math.Max(0, SlotLimit - CountAfterImport);
+    public bool NearCapacity => RemainingSlots <= 8;
+    public bool UsesExpandedSlot => !Component.IsProp && PackDrawableIndex >= ClothingImporter.LegacyDrawableLimit;
 }
 
 internal sealed record TextureReplacement(string SourcePath, string TargetPath, byte[] Original, byte[] Replacement, TextureNameCheck NameCheck);
@@ -70,7 +73,13 @@ internal sealed record ClothingModelQuality(
 
 internal static class ClothingImporter
 {
-    public const int MaxDrawablesPerType = 128;
+    public const int LegacyDrawableLimit = 128;
+    private const int ExpandedDrawableLimit = 255;
+
+    // The expanded component sync range requires updated FiveM clients and server.
+    // A collection count of 256 would overflow the game's byte-sized count.
+    public static int GetDrawableLimit(int pack, ComponentDefinition component) =>
+        pack == 5 && !component.IsProp ? ExpandedDrawableLimit : LegacyDrawableLimit;
     private const int MaxTextureDimension = 2048;
     public static IReadOnlyList<string> ShoeSounds { get; } = Array.AsReadOnly(new[]
     {
@@ -180,13 +189,14 @@ internal static class ClothingImporter
         int lastUsedPack = packData.Where(item => item.Count > 0).Select(item => item.Pack).DefaultIfEmpty(packData[0].Pack).Max();
         var targets = packData
             .Select(item => (Pack: item, Vacant: FindVacantSlot(item.YmtPath, item.Ped, component)))
-            .Where(item => item.Vacant >= 0 || (item.Pack.Pack >= lastUsedPack && item.Pack.Count < MaxDrawablesPerType))
+            .Where(item => item.Vacant >= 0 || (item.Pack.Pack >= lastUsedPack &&
+                item.Pack.Count < GetDrawableLimit(item.Pack.Pack, component)))
             .OrderBy(item => item.Vacant < 0)
             .ToArray();
         if (targets.Length == 0)
         {
             throw new InvalidOperationException(
-                $"{gender} {component.Code.ToUpperInvariant()} has reached 128 drawables in the last available addon pack. " +
+                $"{gender} {component.Code.ToUpperInvariant()} has no available slots in the addon packs. " +
                 "A new clothing_addon pack/YMT is required; it was not created automatically because it consumes another game YMT slot.");
         }
 
@@ -266,7 +276,7 @@ internal static class ClothingImporter
         var targets = packData
             .Select(item => (Pack: item, Vacant: FindVacantSlot(item.YmtPath, item.Ped, component)))
             .Where(item => item.Vacant >= 0 ||
-                (item.Pack.Pack >= lastUsedPack && item.Pack.Count < MaxDrawablesPerType && item.Pack.Total < byte.MaxValue))
+                (item.Pack.Pack >= lastUsedPack && item.Pack.Count < GetDrawableLimit(item.Pack.Pack, component) && item.Pack.Total < byte.MaxValue))
             .OrderBy(item => item.Vacant < 0).ToArray();
         if (targets.Length == 0)
         {
@@ -1411,6 +1421,9 @@ internal static class ClothingImporter
             false);
         Import(rawPlan);
         int countAfterRawImport = GetDrawables(LoadPedFile(rawPlan.YmtPath), component.Slot)?.Length ?? 0;
+        if (plan.Pack != 5 || rawPlan.Pack != 5 || rawPlan.SlotLimit != 255 ||
+            rawPlan.PackDrawableIndex != plan.PackDrawableIndex + 1 || rawPlan.GlobalIndex != plan.GlobalIndex + 1)
+            throw new InvalidDataException("Expanded add-on 5 imports did not preserve clothing numbering.");
 
         ComponentDefinition raceComponent = ClothingComponents.ByCode["feet"];
         string raceCollection = GetCollectionName(Gender.Female, 1);
@@ -1823,6 +1836,8 @@ internal static class ClothingImporter
                 $"creature items {propCreatureItems.Length}.");
         }
 
+        ValidateExpandedCapacity(sourceRoot, Path.Combine(fixtureRoot, "expanded-capacity"), sourceModel, sourceTexture);
+
         return countAfter == countBefore + 1 &&
                countAfterRawImport == countAfter + 1 &&
                selectorPlansValid &&
@@ -1855,6 +1870,62 @@ internal static class ClothingImporter
                (ImportDirectories.KeepLocalBackups
                    ? Directory.EnumerateFiles(Path.Combine(fixtureRoot, ".clothing-locator-backups"), "*.ymt", SearchOption.AllDirectories).Any()
                    : !Directory.Exists(Path.Combine(fixtureRoot, ".clothing-locator-backups")));
+    }
+
+    private static void ValidateExpandedCapacity(string sourceRoot, string fixtureRoot, string model, string texture)
+    {
+        ComponentDefinition component = ClothingComponents.ByCode["jbib"];
+        foreach (Gender gender in new[] { Gender.Male, Gender.Female })
+        {
+            for (int pack = 1; pack <= RomanPacks.Length; pack++)
+            {
+                string relativePath = Path.Combine($"clothing_addon_{pack}", "stream", GetCollectionName(gender, pack) + ".ymt");
+                string destination = Path.Combine(fixtureRoot, relativePath);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(Path.Combine(sourceRoot, relativePath), destination);
+            }
+
+            ClothingImportPlan initial = CreatePlans(fixtureRoot, gender, component, model, [texture], false)
+                .Single(plan => plan.Pack == 5 && !plan.ReusesSlot);
+            if (initial.SlotLimit != ExpandedDrawableLimit || initial.RemainingSlots != ExpandedDrawableLimit - initial.ExistingCount - 1)
+                throw new InvalidDataException("The expanded capacity was reported incorrectly.");
+
+            // Fill the test copy to 254 registered drawables using its existing clothing metadata.
+            // The real assets and collection numbering are untouched.
+            var xml = new XmlDocument();
+            xml.LoadXml(MetaXml.GetXml(initial.PedFile.Meta));
+            int componentIndex = initial.PedFile.VariationInfo!.ComponentIndices![component.Slot];
+            XmlNode componentNode = xml.SelectSingleNode($"/CPedVariationInfo/aComponentData3/Item[{componentIndex + 1}]")!;
+            XmlNode drawables = componentNode.SelectSingleNode("aDrawblData3")!;
+            XmlNode template = drawables.SelectNodes("Item")!.Cast<XmlNode>()
+                .First(item => (item.SelectNodes("aTexData/Item")?.Count ?? 0) > 0);
+            int count = drawables.SelectNodes("Item")!.Count;
+            int textureCount = template.SelectNodes("aTexData/Item")!.Count;
+            for (int index = count; index < ExpandedDrawableLimit - 1; index++)
+            {
+                drawables.AppendChild(template.CloneNode(true));
+                SetComponentTextureCount(componentNode, textureCount);
+            }
+            File.WriteAllBytes(initial.YmtPath, XmlMeta.GetRSCData(xml));
+
+            ClothingImportPlan final = CreatePlans(fixtureRoot, gender, component, model, [texture], false)
+                .Single(plan => plan.Pack == 5 && !plan.ReusesSlot);
+            if (final.PackDrawableIndex != 254 || final.GlobalIndex != initial.GlobalIndex + 254 - initial.PackDrawableIndex ||
+                final.RemainingSlots != 0 || !final.UsesExpandedSlot)
+                throw new InvalidDataException("The final expanded slot was planned incorrectly.");
+            Import(final);
+            if (GetDrawables(LoadPedFile(final.YmtPath), component.Slot)?.Length != ExpandedDrawableLimit)
+                throw new InvalidDataException("The final expanded clothing slot did not survive YMT reload.");
+
+            IReadOnlyList<ClothingImportPlan> fullPlans;
+            try { fullPlans = CreatePlans(fixtureRoot, gender, component, model, [texture], false); }
+            catch (InvalidOperationException exception) when (exception.Message.Contains("has no available slots in the addon packs", StringComparison.Ordinal))
+            {
+                fullPlans = [];
+            }
+            if (fullPlans.Any(plan => !plan.ReusesSlot))
+                throw new InvalidDataException("A full collection would allow a 256th drawable.");
+        }
     }
 
     private static bool HasExpectedBackup(string? directory, string original) =>

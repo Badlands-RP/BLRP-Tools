@@ -2,6 +2,10 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.15
+
+- Allow up to 255 clothing models per category and gender in addon 5 when adding or copying an item. The import screen shows the available slots and indicates when an expanded slot requires updated FiveM clients and server.
+
 ## 1.10.14
 
 - Present automatic texture naming and the optional layout check as routine information. Highlight warnings only when a name or layout requires review, or a preview fails.

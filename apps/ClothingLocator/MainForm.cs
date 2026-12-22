@@ -1277,9 +1277,9 @@ internal sealed class MainForm : Form
                 plan.Component.DefaultOffset(plan.Gender));
             ShowResults(imported == null ? [] : [imported]);
             SetStatus(
-                $"IMPORTED {(component.IsProp ? "PROP" : "CLOTHING")} #{plan.GlobalIndex} / ADDON {plan.Pack} / {plan.RemainingSlots} YMT SLOTS REMAIN" +
+                $"IMPORTED {(component.IsProp ? "PROP" : "CLOTHING")} #{plan.GlobalIndex} / ADDON {plan.Pack} / {plan.RemainingSlots} SLOTS REMAIN" +
                 BlacklistStatus(business, blacklistError),
-                plan.CountAfterImport >= 120 || blacklistError != null);
+                plan.NearCapacity || blacklistError != null);
             ShowBlacklistWarning(blacklistError);
             ShowTextureWarnings();
         }
@@ -1539,9 +1539,9 @@ internal sealed class MainForm : Form
                 targetComponent.DefaultOffset(plan.Gender));
             ShowResults(imported == null ? [] : [imported]);
             SetStatus(
-                $"DUPLICATED INTO {targetComponent.Code.ToUpperInvariant()} #{plan.GlobalIndex} / ADDON {plan.Pack} / {plan.RemainingSlots} YMT SLOTS REMAIN" +
+                $"DUPLICATED INTO {targetComponent.Code.ToUpperInvariant()} #{plan.GlobalIndex} / ADDON {plan.Pack} / {plan.RemainingSlots} SLOTS REMAIN" +
                 BlacklistStatus(business, blacklistError),
-                plan.CountAfterImport >= 120 || blacklistError != null);
+                plan.NearCapacity || blacklistError != null);
             ShowBlacklistWarning(blacklistError);
             ShowTextureWarnings();
         }

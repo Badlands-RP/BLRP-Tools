@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.66
+
+- Clothing Utility 1.10.15 supports up to 255 clothing models per category and gender in addon 5, with updated FiveM clients and server.
+
 ## v1.0.65
 
 - Clothing Utility 1.10.14 simplifies routine texture naming messages and retains prominent warnings for issues that need review.
