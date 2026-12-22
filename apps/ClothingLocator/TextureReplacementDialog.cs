@@ -43,11 +43,12 @@ internal sealed class TextureReplacementDialog : Form
         Font = new Font("Segoe UI", 10F);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 5 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 6 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
@@ -58,13 +59,29 @@ internal sealed class TextureReplacementDialog : Form
         };
         layout.Controls.Add(heading, 0, 0);
         layout.SetColumnSpan(heading, 2);
-        layout.Controls.Add(new Label { Text = "Installed variants\nSelect each to compare", Dock = DockStyle.Fill }, 0, 1);
-        layout.Controls.Add(_mapping, 1, 1);
+        var compatibilityRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        compatibilityRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        compatibilityRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175));
+        TextureUvCheck uv = plan.Compatibility.Uv;
+        var uvStatus = new Label
+        {
+            Text = uv.Summary + (uv.SourceModelPath != null ? $"\nSource: {Path.GetFileName(uv.SourceModelPath)}" : ""),
+            ForeColor = uv.Status == TextureUvStatus.Match ? Color.LightGreen : Color.Gold,
+            Font = new Font(Font, FontStyle.Bold), Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft
+        };
+        var details = new Button { Text = "Check details...", Dock = DockStyle.Fill };
+        details.Click += (_, _) => ShowCompatibilityDetails();
+        compatibilityRow.Controls.Add(uvStatus, 0, 0);
+        compatibilityRow.Controls.Add(details, 1, 0);
+        layout.Controls.Add(compatibilityRow, 0, 1);
+        layout.SetColumnSpan(compatibilityRow, 2);
+        layout.Controls.Add(new Label { Text = "Installed variants\nSelect each to compare", Dock = DockStyle.Fill }, 0, 2);
+        layout.Controls.Add(_mapping, 1, 2);
         _variants.BackColor = Color.FromArgb(40, 40, 80);
         _variants.ForeColor = Color.White;
         for (int i = 0; i < plan.Textures.Count; i++) _variants.Items.Add(VariantLabel(i));
         var viewTools = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        viewTools.Controls.Add(new Label { Text = "Drag to rotate · Right-drag to pan · Scroll to zoom", AutoSize = true, Margin = new Padding(4, 7, 8, 0) });
+        viewTools.Controls.Add(new Label { Text = "Click to enlarge · Drag to turn · Right-drag to move · Scroll to zoom", AutoSize = true, Margin = new Padding(4, 7, 8, 0) });
         var zoomOut = new Button { Text = "−", AutoSize = true, AccessibleName = "Zoom out" };
         var zoomIn = new Button { Text = "+", AutoSize = true, AccessibleName = "Zoom in" };
         var reset = new Button { Text = "Reset view", AutoSize = true };
@@ -72,9 +89,9 @@ internal sealed class TextureReplacementDialog : Form
         zoomIn.Click += (_, _) => ApplyView(_view with { Zoom = Math.Min(4f, _view.Zoom * 1.25f) });
         reset.Click += (_, _) => ApplyView(InitialView);
         viewTools.Controls.AddRange([zoomOut, _zoom, zoomIn, reset]);
-        layout.Controls.Add(viewTools, 0, 2);
+        layout.Controls.Add(viewTools, 0, 3);
         layout.SetColumnSpan(viewTools, 2);
-        layout.Controls.Add(_variants, 0, 3);
+        layout.Controls.Add(_variants, 0, 4);
         var comparison = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Margin = Padding.Empty };
         comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         comparison.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -93,8 +110,9 @@ internal sealed class TextureReplacementDialog : Form
             preview.ForeColor = Color.White;
             preview.MouseEnter += (_, _) => preview.Focus();
             preview.ViewChanged += view => ApplyView(view with { Yaw = view.Yaw - (index >= 2 ? MathF.PI : 0) }, index);
+            EnableExpandedPreview(preview, names[i]);
         }
-        layout.Controls.Add(comparison, 1, 3);
+        layout.Controls.Add(comparison, 1, 4);
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -102,7 +120,7 @@ internal sealed class TextureReplacementDialog : Form
         var actions = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Dock = DockStyle.Fill };
         actions.Controls.AddRange([_cancel, _apply, _editMappings]);
         footer.Controls.Add(actions, 1, 0);
-        layout.Controls.Add(footer, 0, 4);
+        layout.Controls.Add(footer, 0, 5);
         layout.SetColumnSpan(footer, 2);
         Controls.Add(layout);
         CancelButton = _cancel;
@@ -127,7 +145,71 @@ internal sealed class TextureReplacementDialog : Form
     {
         var texture = _plan.Textures[index];
         string name = Path.GetFileName(texture.TargetPath).Split('^')[^1];
-        return name + (_errors[index] != null ? "  [failed]" : _ready[index] ? "  [ready]" : "");
+        string check = texture.NameCheck.Uncertain ? "  [check name]" : texture.NameCheck.Repaired ? "  [fix name]" : "";
+        return name + check + (_errors[index] != null ? "  [preview failed]" : _ready[index] ? "  [ready]" : "");
+    }
+
+    private void EnableExpandedPreview(LodMeshPreview preview, string title)
+    {
+        Point? pressed = null;
+        bool dragged = false;
+        preview.Cursor = Cursors.Hand;
+        preview.MouseDown += (_, e) =>
+        {
+            pressed = e.Button == MouseButtons.Left ? e.Location : null;
+            dragged = false;
+        };
+        preview.MouseMove += (_, e) =>
+        {
+            if (pressed is Point start && e.Button == MouseButtons.Left &&
+                (Math.Abs(e.X - start.X) > SystemInformation.DragSize.Width / 2 || Math.Abs(e.Y - start.Y) > SystemInformation.DragSize.Height / 2))
+                dragged = true;
+        };
+        preview.MouseUp += (_, e) =>
+        {
+            bool clicked = e.Button == MouseButtons.Left && pressed.HasValue && !dragged && preview.ClientRectangle.Contains(e.Location);
+            pressed = null;
+            if (clicked) ShowExpandedPreview(preview, title);
+        };
+        preview.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.Handled = e.SuppressKeyPress = true;
+            ShowExpandedPreview(preview, title);
+        };
+    }
+
+    private void ShowExpandedPreview(LodMeshPreview source, string title)
+    {
+        if (source.Scene is not { } scene) return;
+        int selected = _variants.SelectedIndex;
+        string name = selected >= 0 ? Path.GetFileName(_plan.Textures[selected].TargetPath).Split('^')[^1] : "Texture";
+        using var dialog = new Form
+        {
+            Text = $"{title} — {name}", StartPosition = FormStartPosition.CenterParent,
+            MinimumSize = new Size(580, 480), ClientSize = new Size(900, 720),
+            BackColor = Color.FromArgb(16, 16, 34), ForeColor = Color.White, Font = Font,
+            ShowInTaskbar = false, Icon = Icon
+        };
+        Rectangle screen = Screen.FromControl(this).WorkingArea;
+        dialog.ClientSize = new Size(Math.Min(dialog.ClientSize.Width, Math.Max(540, screen.Width - 80)),
+            Math.Min(dialog.ClientSize.Height, Math.Max(440, screen.Height - 100)));
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(12) };
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 43));
+        var preview = new LodMeshPreview { Dock = DockStyle.Fill, ForeColor = Color.White, DefaultView = source.DefaultView, AccessibleName = title };
+        layout.Controls.Add(preview, 0, 0);
+        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
+        footer.Controls.Add(new Label { Text = "Drag to turn · Right-drag to move · Scroll to zoom", AutoSize = true, Margin = new Padding(3, 11, 8, 0) });
+        var reset = new Button { Text = "Reset view", AutoSize = true };
+        var close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
+        reset.Click += (_, _) => preview.SetView(preview.DefaultView);
+        footer.Controls.AddRange([reset, close]);
+        layout.Controls.Add(footer, 0, 1);
+        dialog.Controls.Add(layout);
+        dialog.CancelButton = close;
+        dialog.Shown += (_, _) => { preview.SetView(source.View); preview.SetScene(scene); preview.Focus(); };
+        dialog.ShowDialog(this);
     }
 
     private void ApplyView(LodPreviewView view, int changedIndex = -1)
@@ -144,8 +226,12 @@ internal sealed class TextureReplacementDialog : Form
     private void UpdateMapping(int index)
     {
         TextureReplacement texture = _plan.Textures[index];
-        _mapping.Text = $"Before: {Path.GetFileName(texture.TargetPath)}\nAfter: {Path.GetFileName(texture.SourcePath)}" +
+        TextureNameCheck name = texture.NameCheck;
+        _mapping.Text = $"Current file: {Path.GetFileName(texture.TargetPath).Split('^')[^1]} · name '{name.InstalledName}'\n" +
+            $"New file: {Path.GetFileName(texture.SourcePath).Split('^')[^1]} · name '{name.IncomingName}'\n" +
+            $"Will save with name '{name.PreparedName}' · {name.Badge}" + (name.SamePixels ? " · same artwork" : "") +
             (_errors[index] is { } error ? $"\nPreview failed: {error}" : "");
+        _mapping.ForeColor = name.Uncertain ? Color.Gold : name.Repaired ? Color.LightSkyBlue : Color.White;
     }
 
     private async Task ShowSelectionAsync()
@@ -241,14 +327,34 @@ internal sealed class TextureReplacementDialog : Form
         return new ScenePair(before, after);
     }
 
+    private void ShowCompatibilityDetails()
+    {
+        TextureCompatibilityCheck check = _plan.Compatibility;
+        string text = $"{check.Uv.Summary}\n\n{check.Uv.Details}\n\nInstalled model\n{check.Installed.Description}";
+        if (check.Uv.SourceModelPath != null) text += $"\n\nSource model: {check.Uv.SourceModelPath}";
+        if (check.Source != null) text += $"\n{check.Source.Description}";
+        if (_variants.SelectedIndex is int index && index >= 0)
+        {
+            TextureReplacement texture = _plan.Textures[index];
+            text += $"\n\n{Path.GetFileName(texture.TargetPath)}\n{texture.NameCheck.Details}";
+        }
+        MessageBox.Show(this, text, "Texture compatibility", MessageBoxButtons.OK,
+            check.Uv.Status == TextureUvStatus.Changed ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+    }
+
     private void ConfirmApply()
     {
         int failed = _errors.Count(error => error != null);
-        string warning = failed == 0 ? "" : $"\n\n{failed} comparison(s) could not render. Apply these textures without a visual preview?";
+        string warning = failed == 0 ? "" : $"\n\n{failed} preview(s) failed. Check the affected textures.";
+        int uncertain = _plan.Textures.Count(texture => texture.NameCheck.Uncertain);
+        if (uncertain > 0) warning += $"\n\n{uncertain} texture(s) need their names checked.";
+        if (_plan.Compatibility.Uv.Status == TextureUvStatus.Changed)
+            warning += "\n\nThe texture layout is different. The design may look wrong on the current model. Do you still want to replace the textures?";
+        else if (_plan.Compatibility.Uv.Status == TextureUvStatus.Unverified)
+            warning += "\n\nThe layout could not be fully checked. Make sure the design looks right in the preview.";
         if (MessageBox.Show(this,
                 $"Replace {_plan.Textures.Count} existing YTD(s) for the selected clothing item?\n\n" +
-                "Each original filename, internal texture name, model, clothing number and access rule will be preserved. " +
-                "Original YTDs will be backed up." + warning,
+                "Texture names will be fixed where possible. The original files will be backed up." + warning,
                 Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.OK)
             DialogResult = DialogResult.OK;
     }

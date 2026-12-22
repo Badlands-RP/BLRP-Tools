@@ -1449,15 +1449,17 @@ internal sealed class MainForm : Form
             if (ImportDirectories.Show(source, this, texture: true) != DialogResult.OK) return;
             IReadOnlyList<(string? Target, string Source)> mappings = ClothingImporter.SuggestTextureVariants(catalog, item, source.FileNames);
             bool optimize = _optimizeImportedTextures.Checked;
+            string? sourceModel = TextureCompatibility.FindCompanionModel(source.FileNames);
             TextureReplacementPlan plan;
             while (true)
             {
-                using var mapping = new TextureMappingDialog(DescribeTarget(item), variants, mappings);
+                using var mapping = new TextureMappingDialog(DescribeTarget(item), variants, mappings, sourceModel);
                 if (mapping.ShowDialog(this) != DialogResult.OK) return;
                 var pairs = mapping.Mappings;
+                sourceModel = mapping.SourceModelPath;
                 mappings = pairs.Select(pair => ((string?)pair.Target, pair.Source)).ToArray();
                 SetBusy(true, $"Preparing {pairs.Count} texture replacement(s)...");
-                plan = await Task.Run(() => ClothingImporter.PrepareTextureReplacements(catalog, item, pairs, optimize));
+                plan = await Task.Run(() => ClothingImporter.PrepareTextureReplacements(catalog, item, pairs, optimize, sourceModel));
                 using var review = new TextureReplacementDialog(plan, DescribeTarget(item));
                 DialogResult choice = review.ShowDialog(this);
                 if (choice == DialogResult.Retry) continue;

@@ -39,8 +39,8 @@ internal sealed record ClothingImportPlan(
     public int RemainingSlots => ClothingImporter.MaxDrawablesPerType - CountAfterImport;
 }
 
-internal sealed record TextureReplacement(string SourcePath, string TargetPath, byte[] Original, byte[] Replacement);
-internal sealed record TextureReplacementPlan(ClothingEntry Item, byte[] Model, IReadOnlyList<TextureReplacement> Textures);
+internal sealed record TextureReplacement(string SourcePath, string TargetPath, byte[] Original, byte[] Replacement, TextureNameCheck NameCheck);
+internal sealed record TextureReplacementPlan(ClothingEntry Item, byte[] Model, IReadOnlyList<TextureReplacement> Textures, TextureCompatibilityCheck Compatibility);
 
 internal sealed record RegisteredClothingTexture(int Index, string Path);
 internal sealed record ClothingTextureImportResult(string TexturePath, int TextureCount, string Compression);
@@ -1069,17 +1069,18 @@ internal static class ClothingImporter
     }
 
     public static TextureReplacementPlan PrepareTextureReplacements(ClothingCatalog catalog, ClothingEntry item,
-        IReadOnlyList<(string Target, string Source)> pairs, bool optimizeCompression)
+        IReadOnlyList<(string Target, string Source)> pairs, bool optimizeCompression, string? sourceModelPath = null)
     {
         if (pairs.Count == 0 || pairs.Select(pair => Path.GetFullPath(pair.Target)).Distinct(StringComparer.OrdinalIgnoreCase).Count() != pairs.Count)
             throw new InvalidDataException("Select a unique existing texture for each replacement.");
         byte[] model = File.ReadAllBytes(item.FilePath);
+        TextureCompatibilityCheck compatibility = TextureCompatibility.Inspect(model, sourceModelPath);
         return new TextureReplacementPlan(item, model, pairs.Select(pair =>
-            PrepareTextureReplacement(catalog, item, pair.Target, pair.Source, optimizeCompression)).ToArray());
+            PrepareTextureReplacement(catalog, item, pair.Target, pair.Source, optimizeCompression, compatibility)).ToArray(), compatibility);
     }
 
     private static TextureReplacement PrepareTextureReplacement(ClothingCatalog catalog, ClothingEntry item, string targetPath,
-        string sourcePath, bool optimizeCompression)
+        string sourcePath, bool optimizeCompression, TextureCompatibilityCheck compatibility)
     {
         string model = Path.GetFullPath(item.FilePath);
         string destination = Path.GetFullPath(targetPath);
@@ -1098,23 +1099,25 @@ internal static class ClothingImporter
             throw new InvalidDataException("The existing variant has no readable texture dictionary.");
         if (oldDictionary.Textures?.data_items is not [var oldTexture] ||
             oldDictionary.TextureNameHashes?.data_items is not [var oldHash] ||
-            string.IsNullOrWhiteSpace(oldTexture.Name) || oldHash != JenkHash.GenHash(oldTexture.Name.ToLowerInvariant()))
+            string.IsNullOrWhiteSpace(oldTexture.Name) || (oldHash != JenkHash.GenHash(oldTexture.Name.ToLowerInvariant()) && compatibility.Installed.SingleExternal == null))
             throw new InvalidDataException("The existing variant does not have one standard named texture. It was not changed.");
 
         YtdFile incoming = PrepareTexture(source, optimizeCompression);
         Texture newTexture = incoming.TextureDict.Textures.data_items[0];
         if (newTexture.Width == 0 || newTexture.Height == 0 || newTexture.Data?.FullData is not { Length: > 0 })
             throw new InvalidDataException("The incoming YTD does not contain usable texture data.");
-        byte[] replacement = SaveTexture(incoming, oldTexture.Name, out TextureFormat format);
+        TextureNameCheck nameCheck = TextureCompatibility.CheckName(compatibility, oldDictionary, incoming.TextureDict);
+        uint expectedHash = JenkHash.GenHash(nameCheck.PreparedName.ToLowerInvariant());
+        byte[] replacement = SaveTexture(incoming, nameCheck.PreparedName, out TextureFormat format);
         TextureDictionary verified = LoadYtd(source, replacement).TextureDict;
         if (verified.Textures?.data_items is not [var savedTexture] ||
-            verified.TextureNameHashes?.data_items is not [var savedHash] || savedHash != oldHash ||
-            savedTexture.Name != oldTexture.Name || savedTexture.Format != format ||
+            verified.TextureNameHashes?.data_items is not [var savedHash] || savedHash != expectedHash || verified.Lookup(expectedHash) == null ||
+            savedTexture.Name != nameCheck.PreparedName || savedTexture.Format != format ||
             savedTexture.Width != newTexture.Width || savedTexture.Height != newTexture.Height ||
             savedTexture.Data?.FullData is not { Length: > 0 })
-            throw new InvalidDataException("The replacement YTD could not be verified with the original internal texture name.");
+            throw new InvalidDataException("The replacement YTD could not be verified with the prepared internal texture name.");
 
-        return new TextureReplacement(source, destination, original, replacement);
+        return new TextureReplacement(source, destination, original, replacement, nameCheck);
     }
 
     public static string ApplyTextureReplacements(ClothingCatalog catalog, TextureReplacementPlan plan)

@@ -2,6 +2,12 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.12
+
+- Check texture names and fix them when the installed model has a clear diffuse texture reference. Flag identical artwork and ambiguous references.
+- Compare the supplied model’s texture layout against the installed model. Show a plain-language warning when artwork may be misplaced.
+- Click any replacement preview panel to open a larger viewer with rotation, pan and zoom.
+
 ## 1.10.11
 
 - Review and edit current access for individual clothing or prop texture variants in Set item access, with a rotatable preview, multiple-group selections and explicit public access.

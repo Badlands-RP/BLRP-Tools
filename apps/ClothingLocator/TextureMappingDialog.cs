@@ -10,28 +10,57 @@ internal sealed class TextureMappingDialog : Form
         EditMode = DataGridViewEditMode.EditOnEnter, EnableHeadersVisualStyles = false
     };
     private readonly Label _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+    private readonly TextBox _sourceModel = new() { Dock = DockStyle.Fill, ReadOnly = true, PlaceholderText = "Choose the model file supplied with the textures" };
+    private string? _sourceModelPath;
     private readonly Button _review = new() { Text = "Review replacements...", AutoSize = true, Enabled = false };
     private sealed record TargetChoice(string Path, string Label);
 
     public TextureMappingDialog(string target, IReadOnlyList<string> variants,
-        IReadOnlyList<(string? Target, string Source)> mappings)
+        IReadOnlyList<(string? Target, string Source)> mappings, string? sourceModelPath = null)
     {
         Text = "Map edited textures to installed variants";
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(720, 420);
-        ClientSize = new Size(960, 620);
+        ClientSize = new Size(960, 660);
         BackColor = Color.FromArgb(16, 16, 34);
         ForeColor = Color.White;
         Font = new Font("Segoe UI", 10F);
         ShowInTaskbar = false;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 4 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 5 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         layout.Controls.Add(new Label { Text = target, Dock = DockStyle.Fill, ForeColor = Color.FromArgb(135, 206, 235), Font = new Font(Font, FontStyle.Bold) }, 0, 0);
         layout.Controls.Add(new Label { Text = "Check the suggested targets. Use any dropdown to change its mapping. Each edited file needs a unique installed target.", Dock = DockStyle.Fill }, 0, 1);
+
+        var modelRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Margin = Padding.Empty };
+        modelRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        modelRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 135));
+        modelRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+        modelRow.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        modelRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var sourceLabel = new Label { Text = "Model that came with the textures (optional, checks the layout)", Dock = DockStyle.Fill, ForeColor = Color.LightSkyBlue };
+        modelRow.Controls.Add(sourceLabel, 0, 0);
+        modelRow.SetColumnSpan(sourceLabel, 3);
+        _sourceModel.BackColor = Color.FromArgb(40, 40, 80);
+        _sourceModel.ForeColor = Color.White;
+        modelRow.Controls.Add(_sourceModel, 0, 1);
+        var browse = new Button { Text = "Choose YDD...", Dock = DockStyle.Fill };
+        browse.Click += (_, _) =>
+        {
+            using var picker = new OpenFileDialog { Title = "Choose the YDD supplied with the edited textures", Filter = "Drawable dictionaries (*.ydd)|*.ydd",
+                CheckFileExists = true, InitialDirectory = Path.GetDirectoryName(_sourceModelPath ?? mappings[0].Source) };
+            if (picker.ShowDialog(this) == DialogResult.OK) SetSourceModel(picker.FileName);
+        };
+        var clear = new Button { Text = "Clear", Dock = DockStyle.Fill };
+        clear.Click += (_, _) => SetSourceModel(null);
+        modelRow.Controls.Add(browse, 1, 1);
+        modelRow.Controls.Add(clear, 2, 1);
+        layout.Controls.Add(modelRow, 0, 2);
+        SetSourceModel(sourceModelPath);
 
         _grid.BackgroundColor = Color.FromArgb(20, 20, 40);
         _grid.GridColor = Color.FromArgb(55, 70, 115);
@@ -57,7 +86,7 @@ internal sealed class TextureMappingDialog : Form
             _grid.Rows[index].Tag = mapping.Source;
             _grid.Rows[index].Cells[0].ToolTipText = mapping.Source;
         }
-        layout.Controls.Add(_grid, 0, 2);
+        layout.Controls.Add(_grid, 0, 3);
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -66,7 +95,7 @@ internal sealed class TextureMappingDialog : Form
         var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
         actions.Controls.AddRange([cancel, _review]);
         footer.Controls.Add(actions, 1, 0);
-        layout.Controls.Add(footer, 0, 3);
+        layout.Controls.Add(footer, 0, 4);
         Controls.Add(layout);
         CancelButton = cancel;
         _review.Click += (_, _) =>
@@ -78,6 +107,14 @@ internal sealed class TextureMappingDialog : Form
         _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         _grid.CellValueChanged += (_, _) => ValidateMappings();
         ValidateMappings();
+    }
+
+    public string? SourceModelPath => _sourceModelPath;
+
+    private void SetSourceModel(string? path)
+    {
+        _sourceModelPath = path;
+        _sourceModel.Text = path ?? "";
     }
 
     public IReadOnlyList<(string Target, string Source)> Mappings => _grid.Rows.Cast<DataGridViewRow>()

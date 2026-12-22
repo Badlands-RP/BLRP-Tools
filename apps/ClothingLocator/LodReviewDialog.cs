@@ -508,6 +508,7 @@ internal sealed class LodMeshPreview : Control
     private Point _lastMouse;
     public LodPreviewView DefaultView { get; init; } = new(-0.65f, 0.35f, 1f);
     public LodPreviewView View { get; private set; } = new(-0.65f, 0.35f, 1f);
+    internal LodPreviewScene? Scene => _scene;
     public event Action<LodPreviewView>? ViewChanged;
 
     public LodMeshPreview()
@@ -969,7 +970,7 @@ internal sealed class LodPreviewScene
     private static float Edge(LodScreenVertex a, LodScreenVertex b, float x, float y) =>
         (x - a.X) * (b.Y - a.Y) - (y - a.Y) * (b.X - a.X);
 
-    private static Matrix4x4 ModelTransform(Skeleton? skeleton, int index)
+    internal static Matrix4x4 ModelTransform(Skeleton? skeleton, int index)
     {
         if (skeleton?.Transformations == null || index >= skeleton.Transformations.Length) return Matrix4x4.Identity;
         SharpDX.Matrix matrix = skeleton.Transformations[index];
@@ -989,7 +990,7 @@ internal sealed class LodPreviewScene
             matrix.M41, matrix.M42, matrix.M43, matrix.M44);
     }
 
-    private static LodVertex ReadVertex(VertexData data, int index, Matrix4x4 transform)
+    internal static LodVertex ReadVertex(VertexData data, int index, Matrix4x4 transform)
     {
         SharpDX.Vector3 value = data.GetVector3(index, 0);
         Vector2 uv = Vector2.Zero;

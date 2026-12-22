@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.63
+
+- Clothing Utility 1.10.12 checks texture names and layouts before replacement, fixes names where possible, and warns when the design may look wrong.
+- Click any replacement comparison panel to open a larger interactive preview.
+
 ## v1.0.62
 
 - Clothing Utility 1.10.11 adds per-texture access review and editing from Set item access, with an interactive model preview.

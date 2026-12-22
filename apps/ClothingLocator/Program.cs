@@ -180,7 +180,7 @@ internal static class Program
                 SelectedItemExport.SelfTest() &&
                 OutfitPreviewRequest.SelfTest() &&
                 ClothingImporter.QualitySelfTest(rootPath) &&
-                ClothingImporter.ReplaceTextureSelfTest() &&
+                ClothingImporter.ReplaceTextureSelfTest() && TextureCompatibility.SelfTest() &&
                 BlacklistGroupPicker.SelfTest() && ImportDirectories.SelfTest() &&
                 BusinessDirectory.Normalize([" Zebra ", "alpha", "ALPHA"]).SequenceEqual(["alpha", "Zebra"]) &&
                 TextureBlacklistDialog.SelfTest() &&
