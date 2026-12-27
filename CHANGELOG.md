@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.68
+
+- Clothing Utility 1.10.16 warns about missing mipmaps in models, texture files and replacement previews.
+
 ## v1.0.67
 
 - Audio Occlusion restores compatible saved mixes after YTYP changes and adds a whole-interior BLRP preset with door and glass detection.

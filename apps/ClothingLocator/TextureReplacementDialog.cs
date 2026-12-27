@@ -146,6 +146,7 @@ internal sealed class TextureReplacementDialog : Form
         var texture = _plan.Textures[index];
         string name = Path.GetFileName(texture.TargetPath).Split('^')[^1];
         string check = texture.NameCheck.Uncertain ? "  [check name]" : "";
+        if (texture.MissingMipmaps) check += "  [no mipmaps]";
         return name + check + (_errors[index] != null ? "  [preview failed]" : _ready[index] ? "  [ready]" : "");
     }
 
@@ -336,7 +337,9 @@ internal sealed class TextureReplacementDialog : Form
         {
             TextureReplacement texture = _plan.Textures[index];
             text = $"{Path.GetFileName(texture.TargetPath).Split('^')[^1]}\n{texture.NameCheck.Details}\n\n";
-            warning |= texture.NameCheck.Uncertain;
+            if (texture.MissingMipmaps)
+                text += "Missing mipmaps. This texture may shimmer as the camera moves. Export it with mipmaps enabled.\n\n";
+            warning |= texture.NameCheck.Uncertain || texture.MissingMipmaps;
         }
         text += $"{check.Uv.Summary}\n{check.Uv.Details}";
         if (check.Uv.SourceModelPath != null) text += $"\nSource model: {Path.GetFileName(check.Uv.SourceModelPath)}";
@@ -348,6 +351,9 @@ internal sealed class TextureReplacementDialog : Form
     {
         int failed = _errors.Count(error => error != null);
         string warning = failed == 0 ? "" : $"\n\n{failed} preview(s) failed. Check the affected textures.";
+        int missingMipmaps = _plan.Textures.Count(texture => texture.MissingMipmaps);
+        if (missingMipmaps > 0)
+            warning += $"\n\nMissing mipmaps on {missingMipmaps} of {_plan.Textures.Count} replacements. These textures may shimmer as the camera moves. Export with mipmaps enabled to fix this.";
         int uncertain = _plan.Textures.Count(texture => texture.NameCheck.Uncertain);
         if (uncertain > 0) warning += $"\n\n{uncertain} texture(s) need their names checked.";
         if (_plan.Compatibility.Uv.Status == TextureUvStatus.Changed)

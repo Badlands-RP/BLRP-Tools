@@ -32,10 +32,12 @@ installed .NET 8 Windows Desktop runtime. The utility remembers the EUP folder p
 
 The GTA location and active FiveM game build are read automatically from CitizenFX.ini.
 Search results show the number of indexed YTD textures available for each model.
-When `MODEL QC` shows `CHECK TEXTURES`, hover over the cell for the affected
+When the quality check shows `NO MIPMAPS` or `CHECK TEXTURES`, hover over the cell for the affected
 files and maps. QC flags maps over 2048 pixels on either side, uncompressed
 formats, and files with over 16 MiB of graphics allocation. It checks companion
-YTDs and textures embedded in the YDD.
+YTDs and textures embedded in the YDD. Missing mipmaps can cause shimmering when
+the camera moves. Enable mipmaps when exporting the affected maps. Bulk texture
+replacement also flags affected variants before you apply them.
 
 `AUTO-OPTIMISE TEXTURES TO 2K` is checked by default for imports, replacements,
 and duplicates. It optimizes incoming YTDs, preserves their aspect ratio, and

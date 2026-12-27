@@ -42,7 +42,7 @@ internal sealed record ClothingImportPlan(
     public bool UsesExpandedSlot => !Component.IsProp && PackDrawableIndex >= ClothingImporter.LegacyDrawableLimit;
 }
 
-internal sealed record TextureReplacement(string SourcePath, string TargetPath, byte[] Original, byte[] Replacement, TextureNameCheck NameCheck);
+internal sealed record TextureReplacement(string SourcePath, string TargetPath, byte[] Original, byte[] Replacement, TextureNameCheck NameCheck, bool MissingMipmaps);
 internal sealed record TextureReplacementPlan(ClothingEntry Item, byte[] Model, IReadOnlyList<TextureReplacement> Textures, TextureCompatibilityCheck Compatibility);
 
 internal sealed record RegisteredClothingTexture(int Index, string Path);
@@ -1127,7 +1127,7 @@ internal static class ClothingImporter
             savedTexture.Data?.FullData is not { Length: > 0 })
             throw new InvalidDataException("The replacement YTD could not be verified with the prepared internal texture name.");
 
-        return new TextureReplacement(source, destination, original, replacement, nameCheck);
+        return new TextureReplacement(source, destination, original, replacement, nameCheck, MissingMipmaps(savedTexture));
     }
 
     public static string ApplyTextureReplacements(ClothingCatalog catalog, TextureReplacementPlan plan)
@@ -1212,11 +1212,12 @@ internal static class ClothingImporter
             foreach (string path in new[] { model, invalid, blacklist, otherMetadata })
                 File.WriteAllBytes(path, unchanged);
 
-            static byte[] MakeYtd(string name, int width, byte intensity)
+            static byte[] MakeYtd(string name, int width, byte intensity, bool generateMipmaps = true)
             {
                 using var dds = new MemoryStream();
                 var encoder = new BcEncoder(CompressionFormat.Bc1);
                 encoder.OutputOptions.DdsPreferDxt10Header = false;
+                encoder.OutputOptions.GenerateMipMaps = generateMipmaps;
                 encoder.EncodeToDds(Enumerable.Repeat(intensity, width * 16 * 4).ToArray(), width, 16, PixelFormat.Rgba32).Write(dds);
                 Texture texture = DDSIO.GetTexture(dds.ToArray());
                 texture.Name = name;
@@ -1257,7 +1258,7 @@ internal static class ClothingImporter
             string incomingB = Path.Combine(root, "jbib_diff_042_b_uni.ytd");
             string missing = Path.Combine(root, "jbib_diff_042_c_uni.ytd");
             File.WriteAllBytes(incomingA, supplied);
-            File.WriteAllBytes(incomingB, MakeYtd("replacement_b", 48, 175));
+            File.WriteAllBytes(incomingB, MakeYtd("replacement_b", 48, 175, generateMipmaps: false));
             byte[] beforeB = File.ReadAllBytes(textureB);
             var suggestions = SuggestTextureVariants(catalog, item, [incomingB, incomingA, missing, "task_diff_042_b_uni.ytd"]);
             if (suggestions.Count != 4 || suggestions[0] != (textureA, incomingA) || suggestions[1] != (textureB, incomingB) ||
@@ -1270,6 +1271,8 @@ internal static class ClothingImporter
             catch (InvalidDataException) { }
             if (!originalA.SequenceEqual(File.ReadAllBytes(textureA)) || !beforeB.SequenceEqual(File.ReadAllBytes(textureB))) return false;
             TextureReplacementPlan plan = PrepareTextureReplacements(catalog, item, pairs, false);
+            if (plan.Textures.Single(t => t.SourcePath == incomingA).MissingMipmaps ||
+                !plan.Textures.Single(t => t.SourcePath == incomingB).MissingMipmaps) return false;
             File.WriteAllBytes(textureB, originalB);
             try { ApplyTextureReplacements(catalog, plan); return false; }
             catch (IOException) { }
@@ -3258,10 +3261,13 @@ internal static class ClothingImporter
             bool medium = drawables.All(drawable => drawable.DrawableModels?.Med?.Length > 0);
             bool low = drawables.All(drawable => drawable.DrawableModels?.Low?.Length > 0);
             var quality = SummarizeQuality(highPolygons, mediumPolygons, lowPolygons, high, medium, low, textureCount);
-            string[] textureWarnings = InspectTextures(path, drawables, texturePaths ?? []).ToArray();
-            return textureWarnings.Length == 0 ? quality : quality with
+            var warnings = InspectTextures(path, drawables, texturePaths ?? []).ToArray();
+            if (warnings.Length == 0) return quality;
+            string[] textureWarnings = warnings.Select(warning => warning.Message).ToArray();
+            string headline = warnings.Any(warning => warning.MissingMipmaps) ? "NO MIPMAPS" : "CHECK TEXTURES";
+            return quality with
             {
-                Summary = quality.Summary == "OK" ? "CHECK TEXTURES" : $"CHECK TEXTURES / {quality.Summary}",
+                Summary = quality.Summary == "OK" ? headline : $"{headline} / {quality.Summary}",
                 Details = quality.Details + "\n\n" + string.Join("\n", textureWarnings),
                 TextureWarnings = textureWarnings
             };
@@ -3272,10 +3278,16 @@ internal static class ClothingImporter
         }
     }
 
-    private static IEnumerable<string> InspectTextures(string modelPath, Drawable[] drawables, IReadOnlyList<string> paths)
+    private readonly record struct TextureWarning(string Message, bool MissingMipmaps = false);
+
+    // GTA's standard mip chain stops at a 4-pixel short edge.
+    private static bool MissingMipmaps(Texture texture) =>
+        texture.Levels <= 1 && Math.Min(texture.Width, texture.Height) > 4;
+
+    private static IEnumerable<TextureWarning> InspectTextures(string modelPath, Drawable[] drawables, IReadOnlyList<string> paths)
     {
         var embedded = drawables.SelectMany(drawable => drawable.ShaderGroup?.TextureDictionary?.Textures?.data_items ?? []);
-        foreach (string warning in CheckTextureMetadata(modelPath, embedded, embedded: true)) yield return warning;
+        foreach (var warning in CheckTextureMetadata(modelPath, embedded, embedded: true)) yield return warning;
         foreach (string path in paths)
         {
             Texture[]? textures = null;
@@ -3284,25 +3296,31 @@ internal static class ClothingImporter
             catch (Exception ex) { readError = ex.Message; }
             if (textures is not { Length: > 0 })
             {
-                yield return $"{Path.GetFileName(path)}: {readError ?? "No textures found."}";
+                yield return new TextureWarning($"{Path.GetFileName(path)}: {readError ?? "No textures found."}");
                 continue;
             }
-            foreach (string warning in CheckTextureMetadata(path, textures, embedded: false)) yield return warning;
+            foreach (var warning in CheckTextureMetadata(path, textures, embedded: false)) yield return warning;
         }
     }
 
-    private static IEnumerable<string> CheckTextureMetadata(string path, IEnumerable<Texture> textures, bool embedded)
+    private static IEnumerable<TextureWarning> CheckTextureMetadata(string path, IEnumerable<Texture> textures, bool embedded)
     {
         string file = Path.GetFileName(path);
         foreach (Texture texture in textures)
         {
             bool oversized = texture.Width > MaxTextureDimension || texture.Height > MaxTextureDimension;
             bool uncompressed = !IsBlockCompressed(texture.Format);
-            if (!oversized && !uncompressed) continue;
-            string reason = oversized && uncompressed ? "over 2048 px and uncompressed format" :
-                oversized ? "over 2048 px" : "uncompressed format";
-            yield return $"{file}{(embedded ? " / embedded" : "")} / {texture.Name}: " +
-                $"{texture.Width}Ã—{texture.Height} {texture.Format.ToString().Replace("D3DFMT_", "")} ({reason})";
+            bool missingMipmaps = MissingMipmaps(texture);
+            if (!oversized && !uncompressed && !missingMipmaps) continue;
+
+            var reasons = new List<string>();
+            if (missingMipmaps) reasons.Add("missing mipmaps");
+            if (oversized) reasons.Add("over 2048 px");
+            if (uncompressed) reasons.Add("uncompressed format");
+            string message = $"{file}{(embedded ? " / embedded" : "")} / {texture.Name}: " +
+                $"{texture.Width}×{texture.Height} {texture.Format.ToString().Replace("D3DFMT_", "")} ({string.Join(", ", reasons)})";
+            if (missingMipmaps) message += ". This may shimmer as the camera moves. Export with mipmaps enabled.";
+            yield return new TextureWarning(message, missingMipmaps);
         }
 
         byte[] header = new byte[16];
@@ -3311,7 +3329,7 @@ internal static class ClothingImporter
             BitConverter.ToUInt32(header, 0) != 0x37435352) yield break;
         int graphicsSize = RpfResourceFileEntry.GetSizeFromFlags(BitConverter.ToUInt32(header, 12));
         if (graphicsSize > 16 * 1024 * 1024)
-            yield return $"{file}: {graphicsSize / (1024d * 1024):0.##} MiB graphics allocation (over 16 MiB).";
+            yield return new TextureWarning($"{file}: {graphicsSize / (1024d * 1024):0.##} MiB graphics allocation (over 16 MiB).");
     }
 
     private static ClothingModelQuality SummarizeQuality(
@@ -3347,6 +3365,21 @@ internal static class ClothingImporter
         bool summariesValid = good.Summary == "OK" &&
             bad.Summary == "OVER 20K / NO MED / NO LOW / NO YTD" &&
             bad.HighPolygons == 20_001 && good.MediumPolygons == 9_000 && good.LowPolygons == 3_000;
+        var sample = new Texture { Width = 2048, Height = 2048, Levels = 1, Format = TextureFormat.D3DFMT_DXT1, Name = "chain" };
+        string testFile = Path.GetTempFileName();
+        try
+        {
+            var embedded = CheckTextureMetadata(testFile, [sample], true).Single();
+            var external = CheckTextureMetadata(testFile, [sample], false).Single();
+            summariesValid &= embedded.MissingMipmaps && embedded.Message.Contains("embedded / chain") &&
+                external.MissingMipmaps && external.Message.Contains("missing mipmaps") && !external.Message.Contains("embedded");
+            sample.Levels = 10;
+            summariesValid &= !CheckTextureMetadata(testFile, [sample], false).Any();
+            sample.Levels = 1;
+            sample.Width = sample.Height = 4;
+            summariesValid &= !MissingMipmaps(sample);
+        }
+        finally { File.Delete(testFile); }
         const int oversizedWidth = 4096;
         byte[] rgba = Enumerable.Repeat((byte)128, oversizedWidth * 16 * 4).ToArray();
         var encoder = new BcEncoder(CompressionFormat.Bc3);

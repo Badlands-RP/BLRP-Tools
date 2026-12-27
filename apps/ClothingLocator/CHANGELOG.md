@@ -2,6 +2,11 @@
 
 This records the user-facing changes since BLRP Clothing Utility 1.4.2.
 
+## 1.10.16
+
+- Quality checks flag missing mipmaps on separate textures and textures embedded in clothing models. Hover over the warning to see the affected files and maps.
+- Texture replacement marks affected variants before you apply them. Missing mipmaps can cause shimmering when the camera moves.
+
 ## 1.10.15
 
 - Allow up to 255 clothing models per category and gender in addon 5 when adding or copying an item. The import screen shows the available slots and indicates when an expanded slot requires updated FiveM clients and server.
